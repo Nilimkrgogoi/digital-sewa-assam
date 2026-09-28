@@ -183,7 +183,7 @@ $assamDistricts = [
                     </span>
                 </div>
                 <p style="font-size: 13px; color: #64748b; margin-bottom: 14px;">
-                    Upload clear scans or photos (Formats: <b>PDF, JPG, PNG</b> • Max size: <b>5 MB</b> per file). Red asterisk (<span style="color:#ef4444; font-weight:bold;">*</span>) indicates mandatory documents.
+                    Upload clear scans or photos (Formats: <b>PDF, JPG, PNG</b> • Max size: <b>5 MB</b> per file). You can upload any available supporting documents below.
                 </p>
 
                 <div class="documents-grid" id="documentsContainer">
@@ -191,12 +191,12 @@ $assamDistricts = [
                         <div class="doc-upload-item" style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px;">
                             <label for="<?= htmlspecialchars($docKey) ?>" style="font-size: 13px; font-weight: 700; color: #1e293b; display: block; margin-bottom: 4px;">
                                 Document <?= $docInfo['num'] ?>: <?= htmlspecialchars($docInfo['name']) ?>
-                                <?= $docInfo['required'] ? '<span style="color: #ef4444; font-weight: bold;">*</span>' : '<span style="color: #64748b; font-size: 11px; font-weight: normal;">(Optional)</span>' ?>
+                                <span style="color: #0284c7; font-size: 11px; font-weight: normal;">(Upload Available File)</span>
                             </label>
                             <?php if (!empty($docInfo['desc'])): ?>
                                 <div style="font-size: 11px; color: #64748b; margin-bottom: 6px; line-height: 1.3;"><?= htmlspecialchars($docInfo['desc']) ?></div>
                             <?php endif; ?>
-                            <input type="file" id="<?= htmlspecialchars($docKey) ?>" name="<?= htmlspecialchars($docKey) ?>" <?= $docInfo['required'] ? 'required' : '' ?> accept=".pdf,.jpg,.jpeg,.png" onchange="validateFileInput(this)">
+                            <input type="file" id="<?= htmlspecialchars($docKey) ?>" name="<?= htmlspecialchars($docKey) ?>" accept=".pdf,.jpg,.jpeg,.png" onchange="validateFileInput(this)">
                         </div>
                     <?php endforeach; ?>
                 </div>
@@ -376,10 +376,7 @@ function updateRequiredDocuments() {
 
     let html = '';
     for (const [key, item] of Object.entries(docs)) {
-        const requiredBadge = item.required 
-            ? '<span style="color: #ef4444; font-weight: bold;">*</span>' 
-            : '<span style="color: #64748b; font-size: 11px; font-weight: normal;">(Optional)</span>';
-        const reqAttr = item.required ? 'required' : '';
+        const requiredBadge = '<span style="color: #38bdf8; font-size: 11px; font-weight: normal;">(Upload Available File)</span>';
         const descHtml = item.desc 
             ? `<div style="font-size: 11px; color: #94a3b8; margin-bottom: 6px; line-height: 1.3;">${escapeHtml(item.desc)}</div>` 
             : '';
@@ -390,7 +387,7 @@ function updateRequiredDocuments() {
                     Document ${item.num}: ${escapeHtml(item.name)} ${requiredBadge}
                 </label>
                 ${descHtml}
-                <input type="file" id="${escapeHtml(key)}" name="${escapeHtml(key)}" ${reqAttr} accept=".pdf,.jpg,.jpeg,.png" onchange="validateFileInput(this)">
+                <input type="file" id="${escapeHtml(key)}" name="${escapeHtml(key)}" accept=".pdf,.jpg,.jpeg,.png" onchange="validateFileInput(this)">
             </div>
         `;
     }

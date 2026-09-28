@@ -101,10 +101,13 @@ foreach ($docFields as $field => $info) {
             header("Location: apply.php?error=" . urlencode("Failed to save uploaded file (" . $info['name'] . "). Server directory permission issue."));
             exit;
         }
-    } elseif ($info['required']) {
-        header("Location: apply.php?error=" . urlencode("Mandatory document (" . $info['name'] . ") is missing."));
-        exit;
     }
+}
+
+// Require at least 1 document file across all slots
+if (empty($uploadedDocs)) {
+    header("Location: apply.php?error=" . urlencode("Please select and upload at least 1 supporting document file (PDF, JPG, or PNG) to submit your application."));
+    exit;
 }
 
 // Generate Unique Application ID
