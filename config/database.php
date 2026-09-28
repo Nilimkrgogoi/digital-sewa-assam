@@ -223,6 +223,28 @@ try {
         $pdo->exec("ALTER TABLE applications MODIFY COLUMN payment_status ENUM('pending','paid','verified','rejected') DEFAULT 'pending'");
     } catch (Exception $e) {}
 
+    // Auto-migration: Ensure AUTO_INCREMENT is active on 'id' column for all primary key tables
+    $tablesToFixAutoInc = ['users', 'services', 'applications', 'application_documents', 'payments', 'password_resets', 'contact_inquiries'];
+    foreach ($tablesToFixAutoInc as $tName) {
+        try {
+            $colRes = $pdo->query("SHOW COLUMNS FROM `$tName` WHERE Field = 'id'")->fetch(PDO::FETCH_ASSOC);
+            if ($colRes) {
+                $extra = strtolower($colRes['Extra'] ?? '');
+                $key = strtoupper($colRes['Key'] ?? '');
+                if (strpos($extra, 'auto_increment') === false) {
+                    if ($key !== 'PRI') {
+                        try {
+                            $pdo->exec("ALTER TABLE `$tName` ADD PRIMARY KEY (`id`)");
+                        } catch (Exception $e) {}
+                    }
+                    $pdo->exec("ALTER TABLE `$tName` MODIFY COLUMN `id` INT(11) NOT NULL AUTO_INCREMENT");
+                }
+            }
+        } catch (Exception $e) {
+            // Suppress if DDL permissions restricted or table missing
+        }
+    }
+
     // Ensure password_resets table exists for OTP verification
     $pdo->exec("CREATE TABLE IF NOT EXISTS `password_resets` (
         `id` INT(11) NOT NULL AUTO_INCREMENT,
