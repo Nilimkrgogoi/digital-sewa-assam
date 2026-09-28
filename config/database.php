@@ -1,6 +1,9 @@
 <?php
 // config/database.php - Database connection & system helper functions
 
+// Force Indian Standard Time (IST - Asia/Kolkata UTC+05:30) for all dates & timestamps
+date_default_timezone_set('Asia/Kolkata');
+
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
@@ -23,6 +26,9 @@ try {
     // Create database if not exists
     $pdo->exec("CREATE DATABASE IF NOT EXISTS `$db_name` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci");
     $pdo->exec("USE `$db_name`");
+    try {
+        $pdo->exec("SET time_zone = '+05:30'");
+    } catch (Exception $tzEx) {}
 
     // Ensure users table exists
     $pdo->exec("CREATE TABLE IF NOT EXISTS `users` (
