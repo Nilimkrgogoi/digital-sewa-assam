@@ -475,7 +475,7 @@ function get_service_icon($name) {
         <div>© <?= date('Y') ?> Digital Sewa Assam. All Rights Reserved.</div>
         <div style="margin-top: 8px; font-size: 12px; color: #cbd5e1; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 8px;">
             Developed by - <b style="color: #38bdf8;">Nilim Kumar Gogoi</b> &nbsp;|&nbsp; 
-            Portfolio: <a href="https://nilimkrgogoi.github.io/Nilim_Portfolio/" target="_blank" rel="noopener noreferrer" style="color: #67e8f9; text-decoration: underline;">https://nilimkrgogoi.github.io/Nilim_Portfolio/</a> &nbsp;|&nbsp; 
+            Portfolio: <a href="https://nilimkrgogoi.github.io/Nilim/" target="_blank" rel="noopener noreferrer" style="color: #67e8f9; text-decoration: underline;">https://nilimkrgogoi.github.io/Nilim_Portfolio/</a> &nbsp;|&nbsp; 
             Email: <a href="mailto:nilimkumargogoi03@gmail.com" style="color: #67e8f9; text-decoration: underline;">nilimkumargogoi03@gmail.com</a>
         </div>
     </div>
