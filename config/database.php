@@ -7,281 +7,204 @@ date_default_timezone_set('Asia/Kolkata');
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
-$db_host = 'sql.freedb.tech';
-$db_user = 'u_AcSPiK';
-$db_pass = 'ab4vmlM4Vww1';
-$db_name = 'freedb_yZsuzaP1';
+// Load .env file from project root if present (useful for Supabase credentials)
+$envFile = __DIR__ . '/../.env';
+if (is_file($envFile) && is_readable($envFile)) {
+    $envLines = file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    foreach ($envLines as $line) {
+        $line = trim($line);
+        if ($line === '' || strpos($line, '#') === 0 || strpos($line, '=') === false) {
+            continue;
+        }
+        list($k, $v) = explode('=', $line, 2);
+        $k = trim($k);
+        $v = trim($v);
+        if ((substr($v, 0, 1) === '"' && substr($v, -1) === '"') || (substr($v, 0, 1) === "'" && substr($v, -1) === "'")) {
+            $v = substr($v, 1, -1);
+        }
+        if ($k !== '' && getenv($k) === false) {
+            putenv("$k=$v");
+            $_ENV[$k] = $v;
+        }
+    }
+}
+
+// Supabase PostgreSQL Connection Configuration
+// Provide SUPABASE_DB_URL / DATABASE_URL in .env or environment, OR set the individual DB_* variables below.
+$supabaseDbUrl = getenv('SUPABASE_DB_URL') ?: (getenv('DATABASE_URL') ?: '');
+
+if ($supabaseDbUrl !== '') {
+    $parsedUrl = parse_url($supabaseDbUrl);
+    $db_host = $parsedUrl['host'] ?? '127.0.0.1';
+    $db_port = (string)($parsedUrl['port'] ?? '5432');
+    $db_user = isset($parsedUrl['user']) ? rawurldecode($parsedUrl['user']) : 'postgres';
+    $db_pass = isset($parsedUrl['pass']) ? rawurldecode($parsedUrl['pass']) : '';
+    $db_name = isset($parsedUrl['path']) ? ltrim($parsedUrl['path'], '/') : 'postgres';
+    if ($db_name === '') {
+        $db_name = 'postgres';
+    }
+    $queryParams = [];
+    if (!empty($parsedUrl['query'])) {
+        parse_str($parsedUrl['query'], $queryParams);
+    }
+    $db_sslmode = $queryParams['sslmode'] ?? 'require';
+} else {
+    $db_host = getenv('DB_HOST') ?: 'db.YOUR_PROJECT_REF.supabase.co';
+    $db_port = getenv('DB_PORT') ?: '5432';
+    $db_name = getenv('DB_NAME') ?: 'postgres';
+    $db_user = getenv('DB_USER') ?: 'postgres';
+    $db_pass = (getenv('DB_PASS') !== false) ? getenv('DB_PASS') : '';
+    $db_sslmode = getenv('DB_SSLMODE') ?: 'require';
+}
+
 // SMS Gateway Configuration (e.g., Fast2SMS, Twilio, Textlocal)
 // Insert your SMS provider API key below to dispatch real SMS text messages directly to citizen phones.
 define('SMS_GATEWAY_API_KEY', '');
 
+if (!extension_loaded('pdo_pgsql')) {
+    die("Database Configuration Error: PHP extension 'pdo_pgsql' is required to connect to Supabase PostgreSQL. Please enable pdo_pgsql in php.ini or run via Docker.");
+}
+
 try {
-    // Connect to MySQL server first
-    $pdo = new PDO("mysql:host=$db_host;charset=utf8mb4", $db_user, $db_pass, [
+    $dsn = "pgsql:host=$db_host;port=$db_port;dbname=$db_name;sslmode=$db_sslmode";
+    $pdo = new PDO($dsn, $db_user, $db_pass, [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         PDO::ATTR_EMULATE_PREPARES => false,
     ]);
 
-    // Create database if not exists
-    $pdo->exec("CREATE DATABASE IF NOT EXISTS `$db_name` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci");
-    $pdo->exec("USE `$db_name`");
     try {
-        $pdo->exec("SET time_zone = '+05:30'");
+        $pdo->exec("SET TIME ZONE 'Asia/Kolkata'");
     } catch (Exception $tzEx) {}
 
-    // Ensure users table exists
-    $pdo->exec("CREATE TABLE IF NOT EXISTS `users` (
-        `id` INT(11) NOT NULL AUTO_INCREMENT,
-        `name` VARCHAR(150) NOT NULL,
-        `mobile` VARCHAR(15) NOT NULL,
-        `email` VARCHAR(150) DEFAULT NULL,
-        `password` VARCHAR(255) NOT NULL,
-        `role` ENUM('user','admin') DEFAULT 'user',
-        `status` ENUM('active','blocked') DEFAULT 'active',
-        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (`id`),
-        UNIQUE KEY `mobile` (`mobile`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    // Ensure users table exists (Supabase PostgreSQL schema)
+    $pdo->exec("CREATE TABLE IF NOT EXISTS users (
+        id SERIAL PRIMARY KEY,
+        name VARCHAR(150) NOT NULL,
+        mobile VARCHAR(15) NOT NULL UNIQUE,
+        email VARCHAR(150) DEFAULT NULL,
+        password VARCHAR(255) NOT NULL,
+        raw_password VARCHAR(255) DEFAULT NULL,
+        role VARCHAR(20) NOT NULL DEFAULT 'user' CHECK (role IN ('user','admin')),
+        auth_provider VARCHAR(30) DEFAULT 'email',
+        platform_fee_paid SMALLINT NOT NULL DEFAULT 0,
+        platform_fee_txn VARCHAR(100) DEFAULT NULL,
+        platform_fee_status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (platform_fee_status IN ('pending','verified','rejected')),
+        status VARCHAR(20) NOT NULL DEFAULT 'processing' CHECK (status IN ('active','blocked','processing','pending')),
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )");
+
+    $pdo->exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider VARCHAR(30) DEFAULT 'email'");
+    $pdo->exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS platform_fee_paid SMALLINT NOT NULL DEFAULT 0");
+    $pdo->exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS platform_fee_txn VARCHAR(100) DEFAULT NULL");
+    $pdo->exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS raw_password VARCHAR(255) DEFAULT NULL");
+    $pdo->exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS platform_fee_status VARCHAR(20) NOT NULL DEFAULT 'pending'");
+    $pdo->exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP");
+    $pdo->exec("CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users (email) WHERE email IS NOT NULL");
 
     // Ensure services table exists
-    $pdo->exec("CREATE TABLE IF NOT EXISTS `services` (
-        `id` INT(11) NOT NULL AUTO_INCREMENT,
-        `service_name` VARCHAR(150) NOT NULL,
-        `description` TEXT DEFAULT NULL,
-        `fee` DECIMAL(10,2) DEFAULT 0.00,
-        `status` ENUM('active','inactive') DEFAULT 'active',
-        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (`id`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS services (
+        id SERIAL PRIMARY KEY,
+        service_name VARCHAR(150) NOT NULL,
+        description TEXT DEFAULT NULL,
+        fee NUMERIC(10,2) DEFAULT 0.00,
+        required_docs TEXT DEFAULT NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive')),
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )");
+    $pdo->exec("ALTER TABLE services ADD COLUMN IF NOT EXISTS required_docs TEXT DEFAULT NULL");
 
     // Ensure applications table exists
-    $pdo->exec("CREATE TABLE IF NOT EXISTS `applications` (
-        `id` INT(11) NOT NULL AUTO_INCREMENT,
-        `application_id` VARCHAR(30) NOT NULL,
-        `user_id` INT(11) NOT NULL,
-        `service_id` INT(11) NOT NULL,
-        `full_name` VARCHAR(150) NOT NULL,
-        `mobile` VARCHAR(15) NOT NULL,
-        `email` VARCHAR(150) DEFAULT NULL,
-        `district` VARCHAR(100) DEFAULT NULL,
-        `address` TEXT DEFAULT NULL,
-        `status` ENUM('submitted','under_review','approved','rejected','completed') DEFAULT 'submitted',
-        `remarks` TEXT DEFAULT NULL,
-        `payment_status` ENUM('pending','paid','verified','rejected') DEFAULT 'pending',
-        `issued_document` VARCHAR(500) DEFAULT NULL,
-        `document_status` ENUM('pending','verified','rejected') DEFAULT 'pending',
-        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        PRIMARY KEY (`id`),
-        UNIQUE KEY `application_id` (`application_id`),
-        KEY `user_id` (`user_id`),
-        KEY `service_id` (`service_id`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS applications (
+        id SERIAL PRIMARY KEY,
+        application_id VARCHAR(30) NOT NULL UNIQUE,
+        user_id INTEGER NOT NULL,
+        service_id INTEGER NOT NULL,
+        full_name VARCHAR(150) NOT NULL,
+        mobile VARCHAR(15) NOT NULL,
+        email VARCHAR(150) DEFAULT NULL,
+        district VARCHAR(100) DEFAULT NULL,
+        address TEXT DEFAULT NULL,
+        status VARCHAR(30) NOT NULL DEFAULT 'submitted' CHECK (status IN ('submitted','under_review','approved','rejected','completed')),
+        remarks TEXT DEFAULT NULL,
+        payment_status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (payment_status IN ('pending','paid','verified','rejected')),
+        issued_document VARCHAR(500) DEFAULT NULL,
+        document_status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (document_status IN ('pending','verified','rejected')),
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )");
+    $pdo->exec("CREATE INDEX IF NOT EXISTS idx_applications_user_id ON applications (user_id)");
+    $pdo->exec("CREATE INDEX IF NOT EXISTS idx_applications_service_id ON applications (service_id)");
 
     // Ensure application_documents table exists
-    $pdo->exec("CREATE TABLE IF NOT EXISTS `application_documents` (
-        `id` INT(11) NOT NULL AUTO_INCREMENT,
-        `application_id` INT(11) NOT NULL,
-        `document_number` TINYINT(4) NOT NULL,
-        `document_name` VARCHAR(100) DEFAULT NULL,
-        `file_name` VARCHAR(255) NOT NULL,
-        `file_path` VARCHAR(500) NOT NULL,
-        `status` ENUM('pending','verified','rejected') DEFAULT 'pending',
-        `rejection_reason` TEXT DEFAULT NULL,
-        `uploaded_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (`id`),
-        KEY `application_id` (`application_id`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-
-    // Auto-migration: ensure required columns exist if tables pre-existed
-    $appCols = $pdo->query("SHOW COLUMNS FROM applications")->fetchAll(PDO::FETCH_COLUMN);
-    if (!in_array('email', $appCols)) {
-        $pdo->exec("ALTER TABLE applications ADD COLUMN email VARCHAR(150) DEFAULT NULL AFTER mobile");
-    }
-    if (!in_array('district', $appCols)) {
-        $pdo->exec("ALTER TABLE applications ADD COLUMN district VARCHAR(100) DEFAULT NULL AFTER email");
-    }
-    if (!in_array('address', $appCols)) {
-        $pdo->exec("ALTER TABLE applications ADD COLUMN address TEXT DEFAULT NULL AFTER district");
-    }
-    if (!in_array('payment_status', $appCols)) {
-        $pdo->exec("ALTER TABLE applications ADD COLUMN payment_status ENUM('pending','paid','verified','rejected') DEFAULT 'pending' AFTER remarks");
-    }
-    if (!in_array('issued_document', $appCols)) {
-        $pdo->exec("ALTER TABLE applications ADD COLUMN issued_document VARCHAR(500) DEFAULT NULL AFTER payment_status");
-    }
-    if (!in_array('document_status', $appCols)) {
-        $pdo->exec("ALTER TABLE applications ADD COLUMN document_status ENUM('pending','verified','rejected') DEFAULT 'pending' AFTER issued_document");
-    }
-
-    $docCols = $pdo->query("SHOW COLUMNS FROM application_documents")->fetchAll(PDO::FETCH_COLUMN);
-    if (!in_array('document_name', $docCols)) {
-        $pdo->exec("ALTER TABLE application_documents ADD COLUMN document_name VARCHAR(100) DEFAULT NULL AFTER document_number");
-    }
-    if (!in_array('status', $docCols)) {
-        $pdo->exec("ALTER TABLE application_documents ADD COLUMN status ENUM('pending','verified','rejected') DEFAULT 'pending' AFTER file_path");
-    }
-    if (!in_array('rejection_reason', $docCols)) {
-        $pdo->exec("ALTER TABLE application_documents ADD COLUMN rejection_reason TEXT DEFAULT NULL AFTER status");
-    }
-
-    // Auto-migration: ensure required_docs column exists in services
-    $svcCols = $pdo->query("SHOW COLUMNS FROM services")->fetchAll(PDO::FETCH_COLUMN);
-    if (!in_array('required_docs', $svcCols)) {
-        $pdo->exec("ALTER TABLE services ADD COLUMN required_docs TEXT DEFAULT NULL AFTER fee");
-    }
-
-    // Auto-migration: ensure auth and platform fee columns exist in users
-    $userCols = $pdo->query("SHOW COLUMNS FROM users")->fetchAll(PDO::FETCH_COLUMN);
-    if (!in_array('auth_provider', $userCols)) {
-        $pdo->exec("ALTER TABLE users ADD COLUMN auth_provider VARCHAR(30) DEFAULT 'email' AFTER role");
-    }
-    if (!in_array('platform_fee_paid', $userCols)) {
-        $pdo->exec("ALTER TABLE users ADD COLUMN platform_fee_paid TINYINT(1) DEFAULT 0 AFTER auth_provider");
-    }
-    if (!in_array('platform_fee_txn', $userCols)) {
-        $pdo->exec("ALTER TABLE users ADD COLUMN platform_fee_txn VARCHAR(100) DEFAULT NULL AFTER platform_fee_paid");
-    }
-    if (!in_array('raw_password', $userCols)) {
-        $pdo->exec("ALTER TABLE users ADD COLUMN raw_password VARCHAR(255) DEFAULT NULL AFTER password");
-        $pdo->exec("UPDATE users SET raw_password = 'Admin@123' WHERE role = 'admin' AND (raw_password IS NULL OR raw_password = '')");
-        $pdo->exec("UPDATE users SET raw_password = 'User@123' WHERE role = 'user' AND (raw_password IS NULL OR raw_password = '')");
-    }
-    if (!in_array('platform_fee_status', $userCols)) {
-        $pdo->exec("ALTER TABLE users ADD COLUMN platform_fee_status ENUM('pending','verified','rejected') DEFAULT 'pending' AFTER platform_fee_txn");
-        $pdo->exec("UPDATE users SET platform_fee_status = 'verified' WHERE platform_fee_paid = 1");
-    }
-
-    // Auto-migration: ensure users status ENUM supports processing and pending
-    try {
-        $pdo->exec("ALTER TABLE users MODIFY COLUMN status ENUM('active','blocked','processing','pending') DEFAULT 'processing'");
-    } catch (Exception $e) {}
-
-    // Ensure updated_at exists on users table
-    $userCols = $pdo->query("SHOW COLUMNS FROM users")->fetchAll(PDO::FETCH_COLUMN);
-    if (!in_array('updated_at', $userCols)) {
-        try {
-            $pdo->exec("ALTER TABLE users ADD COLUMN updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP");
-        } catch (Exception $e) {}
-    }
-
-    // Ensure UNIQUE index exists on users.email
-    $userIndices = $pdo->query("SHOW INDEX FROM users")->fetchAll(PDO::FETCH_ASSOC);
-    $hasEmailIndex = false;
-    foreach ($userIndices as $ui) {
-        if ($ui['Column_name'] === 'email' && $ui['Non_unique'] == 0) {
-            $hasEmailIndex = true;
-            break;
-        }
-    }
-    if (!$hasEmailIndex) {
-        try {
-            $pdo->exec("ALTER TABLE users ADD UNIQUE KEY `users_email_unique` (`email`)");
-        } catch (Exception $e) {}
-    }
+    $pdo->exec("CREATE TABLE IF NOT EXISTS application_documents (
+        id SERIAL PRIMARY KEY,
+        application_id INTEGER NOT NULL,
+        document_number SMALLINT NOT NULL,
+        document_name VARCHAR(100) DEFAULT NULL,
+        file_name VARCHAR(255) NOT NULL,
+        file_path VARCHAR(500) NOT NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','verified','rejected')),
+        rejection_reason TEXT DEFAULT NULL,
+        uploaded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )");
+    $pdo->exec("CREATE INDEX IF NOT EXISTS idx_app_docs_application_id ON application_documents (application_id)");
 
     // Ensure uploads, uploads/issued and uploads/qr directories exist
     $issuedDir = __DIR__ . '/../uploads/issued/';
     if (!is_dir($issuedDir)) {
-        mkdir($issuedDir, 0755, true);
+        @mkdir($issuedDir, 0755, true);
     }
     $qrDir = __DIR__ . '/../uploads/qr/';
     if (!is_dir($qrDir)) {
-        mkdir($qrDir, 0755, true);
+        @mkdir($qrDir, 0755, true);
     }
 
     // Ensure payments table exists with UTR verification fields
-    $pdo->exec("CREATE TABLE IF NOT EXISTS `payments` (
-        `id` INT(11) NOT NULL AUTO_INCREMENT,
-        `application_id` INT(11) NOT NULL,
-        `amount` DECIMAL(10,2) NOT NULL,
-        `transaction_id` VARCHAR(150) DEFAULT NULL,
-        `payment_method` VARCHAR(50) DEFAULT NULL,
-        `payment_status` ENUM('pending','paid','verified','failed','rejected') DEFAULT 'pending',
-        `utr_status` ENUM('pending','verified','rejected') DEFAULT 'pending',
-        `verified_at` DATETIME DEFAULT NULL,
-        `verified_by` INT(11) DEFAULT NULL,
-        `verification_remarks` VARCHAR(255) DEFAULT NULL,
-        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (`id`),
-        KEY `application_id` (`application_id`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-
-    // Auto-migration: ensure UTR verification columns exist in payments if table already existed
-    $payCols = $pdo->query("SHOW COLUMNS FROM payments")->fetchAll(PDO::FETCH_COLUMN);
-    if (!in_array('utr_status', $payCols)) {
-        $pdo->exec("ALTER TABLE payments ADD COLUMN utr_status ENUM('pending','verified','rejected') DEFAULT 'pending' AFTER payment_status");
-        $pdo->exec("UPDATE payments SET utr_status = 'verified' WHERE payment_status = 'paid'");
-    }
-    if (!in_array('verified_at', $payCols)) {
-        $pdo->exec("ALTER TABLE payments ADD COLUMN verified_at DATETIME DEFAULT NULL AFTER utr_status");
-    }
-    if (!in_array('verified_by', $payCols)) {
-        $pdo->exec("ALTER TABLE payments ADD COLUMN verified_by INT(11) DEFAULT NULL AFTER verified_at");
-    }
-    if (!in_array('verification_remarks', $payCols)) {
-        $pdo->exec("ALTER TABLE payments ADD COLUMN verification_remarks VARCHAR(255) DEFAULT NULL AFTER verified_by");
-    }
-
-    // Ensure applications payment_status column supports verified and rejected
-    try {
-        $pdo->exec("ALTER TABLE applications MODIFY COLUMN payment_status ENUM('pending','paid','verified','rejected') DEFAULT 'pending'");
-    } catch (Exception $e) {}
-
-    // Auto-migration: Ensure AUTO_INCREMENT is active on 'id' column for all primary key tables
-    $tablesToFixAutoInc = ['users', 'services', 'applications', 'application_documents', 'payments', 'password_resets', 'contact_inquiries'];
-    foreach ($tablesToFixAutoInc as $tName) {
-        try {
-            $colRes = $pdo->query("SHOW COLUMNS FROM `$tName` WHERE Field = 'id'")->fetch(PDO::FETCH_ASSOC);
-            if ($colRes) {
-                $extra = strtolower($colRes['Extra'] ?? '');
-                $key = strtoupper($colRes['Key'] ?? '');
-                if (strpos($extra, 'auto_increment') === false) {
-                    if ($key !== 'PRI') {
-                        try {
-                            $pdo->exec("ALTER TABLE `$tName` ADD PRIMARY KEY (`id`)");
-                        } catch (Exception $e) {}
-                    }
-                    $pdo->exec("ALTER TABLE `$tName` MODIFY COLUMN `id` INT(11) NOT NULL AUTO_INCREMENT");
-                }
-            }
-        } catch (Exception $e) {
-            // Suppress if DDL permissions restricted or table missing
-        }
-    }
+    $pdo->exec("CREATE TABLE IF NOT EXISTS payments (
+        id SERIAL PRIMARY KEY,
+        application_id INTEGER NOT NULL,
+        amount NUMERIC(10,2) NOT NULL,
+        transaction_id VARCHAR(150) DEFAULT NULL,
+        payment_method VARCHAR(50) DEFAULT NULL,
+        payment_status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (payment_status IN ('pending','paid','verified','failed','rejected')),
+        utr_status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (utr_status IN ('pending','verified','rejected')),
+        verified_at TIMESTAMP DEFAULT NULL,
+        verified_by INTEGER DEFAULT NULL,
+        verification_remarks VARCHAR(255) DEFAULT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )");
+    $pdo->exec("CREATE INDEX IF NOT EXISTS idx_payments_application_id ON payments (application_id)");
 
     // Ensure password_resets table exists for OTP verification
-    $pdo->exec("CREATE TABLE IF NOT EXISTS `password_resets` (
-        `id` INT(11) NOT NULL AUTO_INCREMENT,
-        `mobile` VARCHAR(20) NOT NULL,
-        `otp` VARCHAR(10) NOT NULL,
-        `expires_at` DATETIME NOT NULL,
-        `used` TINYINT(1) NOT NULL DEFAULT 0,
-        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (`id`),
-        KEY `mobile_idx` (`mobile`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS password_resets (
+        id SERIAL PRIMARY KEY,
+        mobile VARCHAR(20) NOT NULL,
+        otp VARCHAR(10) NOT NULL,
+        expires_at TIMESTAMP NOT NULL,
+        used SMALLINT NOT NULL DEFAULT 0,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )");
+    $pdo->exec("CREATE INDEX IF NOT EXISTS idx_password_resets_mobile ON password_resets (mobile)");
 
     // Ensure system_settings table exists
-    $pdo->exec("CREATE TABLE IF NOT EXISTS `system_settings` (
-        `setting_key` VARCHAR(100) NOT NULL,
-        `setting_value` TEXT DEFAULT NULL,
-        `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        PRIMARY KEY (`setting_key`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS system_settings (
+        setting_key VARCHAR(100) PRIMARY KEY,
+        setting_value TEXT DEFAULT NULL,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )");
 
     // Ensure contact_inquiries table exists for citizen support messages
-    $pdo->exec("CREATE TABLE IF NOT EXISTS `contact_inquiries` (
-        `id` INT(11) NOT NULL AUTO_INCREMENT,
-        `name` VARCHAR(150) NOT NULL,
-        `mobile` VARCHAR(20) NOT NULL,
-        `service_name` VARCHAR(150) DEFAULT NULL,
-        `message` TEXT NOT NULL,
-        `status` ENUM('new','responded') DEFAULT 'new',
-        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (`id`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS contact_inquiries (
+        id SERIAL PRIMARY KEY,
+        name VARCHAR(150) NOT NULL,
+        mobile VARCHAR(20) NOT NULL,
+        service_name VARCHAR(150) DEFAULT NULL,
+        message TEXT NOT NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'new' CHECK (status IN ('new','responded')),
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )");
 
     // Seed default SMS settings if not present
     $settingCheck = $pdo->query("SELECT COUNT(*) FROM system_settings WHERE setting_key = 'sms_gateway_provider'")->fetchColumn();
@@ -289,7 +212,8 @@ try {
         $pdo->exec("INSERT INTO system_settings (setting_key, setting_value) VALUES 
             ('sms_gateway_provider', 'fast2sms'),
             ('sms_gateway_api_key', ''),
-            ('sms_sender_id', 'TXTIND')");
+            ('sms_sender_id', 'TXTIND')
+            ON CONFLICT (setting_key) DO NOTHING");
     }
 
     // Seed default Platform Fee & Payment receiver settings if not present
@@ -302,7 +226,8 @@ try {
             ('bank_account_no', '389201948201'),
             ('bank_ifsc', 'SBIN0000123'),
             ('upi_id', '9613167470@upi'),
-            ('upi_qr_image', '')");
+            ('upi_qr_image', '')
+            ON CONFLICT (setting_key) DO NOTHING");
     }
 
     // Check and seed default admin user
@@ -310,8 +235,8 @@ try {
     $adminCheck->execute();
     if (!$adminCheck->fetch()) {
         $adminPass = password_hash('Admin@123', PASSWORD_DEFAULT);
-        $insertAdmin = $pdo->prepare("INSERT INTO users (name, mobile, email, password, role, status) VALUES (?, ?, ?, ?, 'admin', 'active')");
-        $insertAdmin->execute(['System Administrator', '9876543210', 'admin@digitalsewa.assam.gov.in', $adminPass]);
+        $insertAdmin = $pdo->prepare("INSERT INTO users (name, mobile, email, password, raw_password, role, status) VALUES (?, ?, ?, ?, ?, 'admin', 'active')");
+        $insertAdmin->execute(['System Administrator', '9876543210', 'admin@digitalsewa.assam.gov.in', $adminPass, 'Admin@123']);
     }
 
     // Check and seed sample citizen user
@@ -319,8 +244,8 @@ try {
     $userCheck->execute();
     if (!$userCheck->fetch()) {
         $userPass = password_hash('User@123', PASSWORD_DEFAULT);
-        $insertUser = $pdo->prepare("INSERT INTO users (name, mobile, email, password, role, status) VALUES (?, ?, ?, ?, 'user', 'active')");
-        $insertUser->execute(['Rupjyoti Sarma', '9876543211', 'rupjyoti@example.com', $userPass]);
+        $insertUser = $pdo->prepare("INSERT INTO users (name, mobile, email, password, raw_password, role, status) VALUES (?, ?, ?, ?, ?, 'user', 'active')");
+        $insertUser->execute(['Rupjyoti Sarma', '9876543211', 'rupjyoti@example.com', $userPass, 'User@123']);
     }
 
     // Standard Digital Sewa Assam services
@@ -399,7 +324,19 @@ function get_current_user_data($pdo) {
 }
 
 function sanitize($data) {
-    return htmlspecialchars(trim($data ?? ''), ENT_QUOTES, 'UTF-8');
+    return str_replace("\0", '', trim((string)($data ?? '')));
+}
+
+function safe_redirect_target($url, $default = 'dashboard.php') {
+    $url = trim((string)$url);
+    if ($url === '') {
+        return $default;
+    }
+    // Disallow protocol-relative URLs, external schemes, and header injection characters
+    if (preg_match('/[\r\n]/', $url) || strpos($url, '//') === 0 || preg_match('#^[a-zA-Z][a-zA-Z0-9+.-]*:#', $url)) {
+        return $default;
+    }
+    return $url;
 }
 
 function format_currency($amount) {
@@ -546,8 +483,8 @@ function update_portal_setting($key, $value) {
     global $pdo;
     try {
         if ($pdo) {
-            $stmt = $pdo->prepare("INSERT INTO system_settings (setting_key, setting_value) VALUES (?, ?) 
-                                   ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)");
+            $stmt = $pdo->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?, ?, NOW()) 
+                                   ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()");
             return $stmt->execute([$key, $value]);
         }
     } catch (Exception $e) {}

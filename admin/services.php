@@ -290,7 +290,7 @@ $services = $pdo->query("
                             </td>
                             <td>
                                 <div style="display: flex; gap: 6px; align-items: center; flex-wrap: nowrap;">
-                                    <button onclick="editService(<?= htmlspecialchars(json_encode($s)) ?>)" class="btn secondary sm" title="Edit service details & fee">
+                                    <button onclick="editService(<?= htmlspecialchars(json_encode($s), ENT_QUOTES, 'UTF-8') ?>)" class="btn secondary sm" title="Edit service details & fee">
                                         ✏️ Edit
                                     </button>
 

@@ -13,7 +13,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     $senderId = trim($_POST['sender_id'] ?? 'TXTIND');
 
     try {
-        $stmt = $pdo->prepare("REPLACE INTO system_settings (setting_key, setting_value) VALUES (?, ?)");
+        $stmt = $pdo->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?, ?, NOW()) ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()");
         $stmt->execute(['sms_gateway_provider', $provider]);
         $stmt->execute(['sms_gateway_api_key', $apiKey]);
         $stmt->execute(['sms_sender_id', $senderId]);
@@ -33,7 +33,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $res = send_mobile_otp($testMobile, $testOtp);
         if (!empty($res['delivered']) && $res['delivered'] === true) {
             $msg = "🎉 Test SMS successfully dispatched to +91 $testMobile! Verification Code: $testOtp";
-        } elseif (!empty($res['has_api_key']) === false) {
+        } elseif (isset($res['has_api_key']) && $res['has_api_key'] === false) {
             $err = "Cannot dispatch live SMS: No SMS Gateway API Key configured. Please enter your API key below.";
         } else {
             $err = "SMS Gateway Error: " . ($res['message'] ?? 'Failed to deliver SMS. Check API key balance.');
@@ -218,6 +218,8 @@ if (file_exists($logFile)) {
         </div>
     </div>
 </div>
+
+<?= portal_footer_html(true) ?>
 
 <script src="../assets/js/script.js"></script>
 </body>

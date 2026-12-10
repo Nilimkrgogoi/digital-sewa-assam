@@ -69,14 +69,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     }
     @chmod($uploadDir, 0777);
 
-    if (!is_writable($uploadDir)) {
-        throw new Exception("Server uploads folder is not writable. Please contact server administrator.");
-    }
-
     $allowedExts = ['pdf', 'jpg', 'jpeg', 'png'];
     $reuploadedCount = 0;
 
     try {
+        if (!is_writable($uploadDir)) {
+            throw new Exception("Server uploads folder is not writable. Please contact server administrator.");
+        }
+
         $pdo->beginTransaction();
 
         foreach ($docSlots as $slot => $info) {
@@ -118,6 +118,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     }
 
                     $reuploadedCount++;
+                } else {
+                    throw new Exception("Failed to save uploaded file for " . $info['name'] . ". Please try again.");
                 }
             }
         }
@@ -165,6 +167,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 <header class="header">
     <div class="container nav">
         <?= logo_html('index.php') ?>
+        <button class="menu-btn" onclick="toggleMenu()" aria-label="Toggle Navigation">☰</button>
         <nav id="navbar">
             <a href="dashboard.php">Dashboard</a>
             <a href="track.php?app_id=<?= urlencode($application['application_id']) ?>">Track Application</a>

@@ -11,16 +11,20 @@ $where = "1=1";
 $params = [];
 
 if (!empty($search)) {
-    $where .= " AND (name LIKE ? OR mobile LIKE ? OR email LIKE ?)";
+    $where .= " AND (name ILIKE ? OR mobile ILIKE ? OR email ILIKE ?)";
     $term = "%$search%";
     $params[] = $term;
     $params[] = $term;
     $params[] = $term;
 }
 
-if (!empty($statusFilter) && in_array($statusFilter, ['active', 'blocked'])) {
-    $where .= " AND status = ?";
-    $params[] = $statusFilter;
+if (!empty($statusFilter) && in_array($statusFilter, ['active', 'blocked', 'processing', 'pending'])) {
+    if ($statusFilter === 'processing') {
+        $where .= " AND status IN ('processing', 'pending')";
+    } else {
+        $where .= " AND status = ?";
+        $params[] = $statusFilter;
+    }
 }
 
 $sql = "
@@ -87,7 +91,7 @@ if ($format === 'xls') {
                         <td><?= ($u['role'] === 'admin') ? 'Exempt' : ucfirst($u['platform_fee_status'] ?? ($u['platform_fee_paid'] ? 'Verified' : 'Pending')) ?></td>
                         <td class="num"><?= htmlspecialchars($u['platform_fee_txn'] ?? 'N/A') ?></td>
                         <td class="<?= ($u['status'] === 'active') ? 'badge-active' : 'badge-blocked' ?>">
-                            <?= ($u['status'] === 'active') ? 'Active' : 'Suspended' ?>
+                            <?= ($u['status'] === 'active') ? 'Active' : (in_array($u['status'], ['processing', 'pending']) ? 'Processing' : 'Suspended') ?>
                         </td>
                         <td><?= (int)$u['app_count'] ?></td>
                         <td><?= date('d M Y, h:i A', strtotime($u['created_at'])) ?></td>
@@ -139,7 +143,7 @@ if ($format === 'xls') {
             $u['raw_password'] ?? 'N/A',
             ($u['role'] === 'admin') ? 'Exempt' : ucfirst($u['platform_fee_status'] ?? ($u['platform_fee_paid'] ? 'Verified' : 'Pending')),
             $u['platform_fee_txn'] ?? 'N/A',
-            ($u['status'] === 'active') ? 'Active' : 'Suspended',
+            ($u['status'] === 'active') ? 'Active' : (in_array($u['status'], ['processing', 'pending']) ? 'Processing' : 'Suspended'),
             (int)$u['app_count'],
             date('d M Y, h:i A', strtotime($u['created_at'])),
             !empty($u['updated_at']) ? date('d M Y, h:i A', strtotime($u['updated_at'])) : 'N/A'

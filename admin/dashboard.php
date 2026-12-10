@@ -166,7 +166,7 @@ $appStats = $pdo->query("
 ")->fetch();
 
 $userStats = $pdo->query("SELECT COUNT(*) FROM users WHERE role = 'user'")->fetchColumn();
-$revenueTotal = $pdo->query("SELECT SUM(amount) FROM payments WHERE payment_status = 'paid'")->fetchColumn();
+$revenueTotal = $pdo->query("SELECT SUM(amount) FROM payments WHERE payment_status IN ('paid', 'verified')")->fetchColumn();
 $activeServicesCount = $pdo->query("SELECT COUNT(*) FROM services WHERE status = 'active'")->fetchColumn();
 
 // Fetch latest 10 applications
@@ -349,7 +349,22 @@ $recentInquiries = $pdo->query("
                         </tr>
                     </thead>
                     <tbody>
-                        <?php foreach ($recentApps as $app): ?>
+                        <?php foreach ($recentApps as $app): 
+                            $docsStmt = $pdo->prepare("SELECT * FROM application_documents WHERE application_id = ?");
+                            $docsStmt->execute([$app['id']]);
+                            $appDocs = $docsStmt->fetchAll();
+                            $docsList = [];
+                            foreach ($appDocs as $d) {
+                                $docsList[] = [
+                                    'id' => (int)$d['id'],
+                                    'num' => $d['document_number'],
+                                    'name' => $d['document_name'] ?? ('Doc #' . $d['document_number']),
+                                    'file' => $d['file_path'],
+                                    'status' => $d['status'] ?? 'pending',
+                                    'reason' => $d['rejection_reason'] ?? ''
+                                ];
+                            }
+                        ?>
                             <tr>
                                 <td>
                                     <a href="../track.php?app_id=<?= urlencode($app['application_id']) ?>" target="_blank" style="font-weight: 700; color: var(--primary);">
@@ -375,14 +390,18 @@ $recentInquiries = $pdo->query("
                                 <td><?= date('d M Y, h:i A', strtotime($app['created_at'])) ?></td>
                                 <td><?= get_status_badge($app['status']) ?></td>
                                 <td>
-                                    <?php if ($app['payment_status'] === 'paid'): ?>
+                                    <?php if ($app['payment_status'] === 'verified'): ?>
+                                        <span class="status-badge badge-approved">Verified</span>
+                                    <?php elseif ($app['payment_status'] === 'paid'): ?>
                                         <span class="status-badge badge-paid">Paid</span>
+                                    <?php elseif ($app['payment_status'] === 'rejected'): ?>
+                                        <span class="status-badge badge-rejected">Rejected</span>
                                     <?php else: ?>
                                         <span class="status-badge badge-pending">Pending</span>
                                     <?php endif; ?>
                                 </td>
                                 <td>
-                                    <button onclick="openStatusModal('<?= $app['id'] ?>', '<?= htmlspecialchars($app['application_id']) ?>', '<?= $app['status'] ?>', '<?= htmlspecialchars(addslashes($app['remarks'] ?? '')) ?>', '<?= $app['payment_status'] ?>', '<?= htmlspecialchars(addslashes($app['issued_document'] ?? '')) ?>')" class="btn primary sm" style="background: #7c3aed;">
+                                    <button onclick='openStatusModal(<?= (int)$app['id'] ?>, <?= json_encode($app['application_id']) ?>, <?= json_encode($app['status']) ?>, <?= json_encode($app['remarks'] ?? '') ?>, <?= json_encode($app['payment_status']) ?>, <?= json_encode($app['issued_document'] ?? '') ?>, <?= json_encode($app['document_status'] ?? 'pending') ?>, <?= json_encode($docsList) ?>)' class="btn primary sm" style="background: #7c3aed;">
                                         Update Status
                                     </button>
                                 </td>
@@ -468,7 +487,7 @@ $recentInquiries = $pdo->query("
                                 </td>
                                 <td style="text-align: right;">
                                     <div style="display: inline-flex; gap: 6px; align-items: center;">
-                                        <button type="button" onclick="openEditServiceModal(<?= htmlspecialchars(json_encode($svc)) ?>)" class="btn secondary sm" style="padding: 5px 9px; font-size: 12px;" title="Edit service and fee">
+                                        <button type="button" onclick="openEditServiceModal(<?= htmlspecialchars(json_encode($svc), ENT_QUOTES, 'UTF-8') ?>)" class="btn secondary sm" style="padding: 5px 9px; font-size: 12px;" title="Edit service and fee">
                                             ✏️ Edit
                                         </button>
 
@@ -607,23 +626,51 @@ $recentInquiries = $pdo->query("
             <form action="update_status.php" method="POST" enctype="multipart/form-data">
                 <input type="hidden" name="application_id" id="modalAppId">
 
-                <div class="form-group">
-                    <label for="modalStatus">Processing Status *</label>
-                    <select name="status" id="modalStatus" required>
-                        <option value="submitted">Submitted (Awaiting Processing)</option>
-                        <option value="under_review">Under Review (Verifying Documents)</option>
-                        <option value="approved">Approved (Forwarded / Processing Complete)</option>
-                        <option value="completed">Completed (Issued / Ready for Citizen)</option>
-                        <option value="rejected">Rejected (Disapproved / Resubmission Required)</option>
-                    </select>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
+                    <div class="form-group">
+                        <label for="modalStatus">Processing Status *</label>
+                        <select name="status" id="modalStatus" required onchange="handleModalStatusChange()">
+                            <option value="submitted">Submitted (Awaiting Processing)</option>
+                            <option value="under_review">Under Review (Verifying Documents)</option>
+                            <option value="approved">Approved (Forwarded / Processing Complete)</option>
+                            <option value="completed">Completed (Issued / Ready for Citizen)</option>
+                            <option value="rejected">Rejected (Disapproved / Resubmission Required)</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="modalPaymentStatus">Payment Status</label>
+                        <select name="payment_status" id="modalPaymentStatus">
+                            <option value="pending">Pending (Unpaid)</option>
+                            <option value="paid">Paid (Submitted, Pending Check)</option>
+                            <option value="verified">Verified (Confirmed in Bank Statement)</option>
+                            <option value="rejected">Rejected (Invalid / Fake UTR)</option>
+                        </select>
+                    </div>
                 </div>
 
-                <div class="form-group">
-                    <label for="modalPaymentStatus">Payment Status</label>
-                    <select name="payment_status" id="modalPaymentStatus">
-                        <option value="pending">Pending</option>
-                        <option value="paid">Paid / Confirmed</option>
+                <div class="form-group" style="border: 2px solid #bae6fd; background: #f0f9ff; padding: 14px; border-radius: 10px; margin-bottom: 18px;">
+                    <label for="modalDocStatus" style="font-weight: 700; color: #0369a1; font-size: 14px;">📄 Document Verification Status</label>
+                    <select name="document_status" id="modalDocStatus" onchange="toggleDocRejectionSection()" style="font-weight: 700; width: 100%;">
+                        <option value="pending">⏳ Pending Document Review / Unchecked</option>
+                        <option value="verified">✓ Verified & Authentic (All Documents Valid)</option>
+                        <option value="rejected">❌ Rejected (False / Invalid / Unclear Document)</option>
                     </select>
+                    <div id="docRejectionSection" style="display: none; margin-top: 12px; background: #ffffff; border: 1.5px solid #ef4444; border-radius: 8px; padding: 12px;">
+                        <label for="modalDocRejectReason" style="font-size: 12px; font-weight: 700; color: #991b1b; display: block; margin-bottom: 4px;">Select Rejection Reason:</label>
+                        <select name="document_rejection_reason" id="modalDocRejectReason" onchange="applyDocRejectionPreset()" style="font-size: 13px; padding: 8px; margin-bottom: 10px; width: 100%; border: 1px solid #fca5a5; border-radius: 6px;">
+                            <option value="False / Fake / Tampered document detected">False / Fake / Tampered document detected</option>
+                            <option value="Document is blurred, illegible, or unreadable">Document is blurred, illegible, or unreadable</option>
+                            <option value="Name, Date of Birth, or Details mismatch with application">Name, Date of Birth, or Details mismatch with application</option>
+                            <option value="Incorrect document type uploaded (e.g. invalid certificate/proof)">Incorrect document type uploaded (e.g. invalid certificate/proof)</option>
+                            <option value="Incomplete document (Back side, second page, or seal missing)">Incomplete document (Back side, second page, or seal missing)</option>
+                            <option value="Document is expired or outdated">Document is expired or outdated</option>
+                            <option value="Other document discrepancy">Other document discrepancy</option>
+                        </select>
+                        <div id="modalDocListWrapper" style="display: none;">
+                            <div id="modalDocCheckboxes" style="display: flex; flex-direction: column; gap: 6px; background: #fff5f5; padding: 8px; border-radius: 6px; border: 1px solid #fecaca; max-height: 120px; overflow-y: auto;"></div>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="form-group">
@@ -755,7 +802,7 @@ function openAddServiceModal() {
     document.querySelectorAll('.dash-doc-chk').forEach(c => c.checked = false);
     document.getElementById('dash_custom_docs').value = '';
     document.getElementById('svcSubmitBtn').innerText = 'Create Service';
-    document.getElementById('serviceModal').classList.add('active');
+    document.getElementById('serviceModal').classList.add('open');
 }
 
 function openEditServiceModal(svc) {
@@ -799,11 +846,11 @@ function openEditServiceModal(svc) {
     }
 
     document.getElementById('svcSubmitBtn').innerText = 'Update Service';
-    document.getElementById('serviceModal').classList.add('active');
+    document.getElementById('serviceModal').classList.add('open');
 }
 
 function closeServiceModal() {
-    document.getElementById('serviceModal').classList.remove('active');
+    document.getElementById('serviceModal').classList.remove('open');
 }
 
 // Close service modal when clicking outside box

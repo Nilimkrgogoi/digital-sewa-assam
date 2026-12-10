@@ -165,7 +165,8 @@ if ($appId > 0) {
         }
     }
 
-    die("Unable to package documents into a zip archive.");
+    header("Location: applications.php?err=" . urlencode("Unable to package documents into a zip archive. Please ensure PHP zip extension is enabled or download files individually."));
+    exit;
 }
 
 header("Location: applications.php");

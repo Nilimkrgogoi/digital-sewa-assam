@@ -20,7 +20,17 @@ $paymentTxnId = sanitize($_POST['payment_txn_id'] ?? '');
 
 // Basic validation
 if (!$serviceId || empty($fullName) || empty($mobile) || empty($district) || empty($address)) {
-    header("Location: apply.php?error=" . urlencode("Please fill in all required fields."));
+    header("Location: apply.php" . ($serviceId ? "?service_id=" . $serviceId . "&" : "?") . "error=" . urlencode("Please fill in all required fields."));
+    exit;
+}
+
+if (!preg_match('/^[6-9]\d{9}$/', $mobile)) {
+    header("Location: apply.php?service_id=" . $serviceId . "&error=" . urlencode("Please enter a valid 10-digit Indian mobile number."));
+    exit;
+}
+
+if (!empty($email) && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+    header("Location: apply.php?service_id=" . $serviceId . "&error=" . urlencode("Please enter a valid email address."));
     exit;
 }
 
@@ -112,93 +122,42 @@ if (empty($uploadedDocs)) {
 
 // Generate Unique Application ID
 $applicationId = generate_app_id();
-$paymentStatus = ($service['fee'] > 0) ? 'paid' : 'paid';
+$paymentStatus = 'paid';
 
 try {
-    // Ensure AUTO_INCREMENT is active on applications, application_documents, and payments
-    foreach (['applications', 'application_documents', 'payments'] as $tb) {
-        try {
-            $colRes = $pdo->query("SHOW COLUMNS FROM `$tb` WHERE Field = 'id'")->fetch(PDO::FETCH_ASSOC);
-            if ($colRes && strpos(strtolower($colRes['Extra'] ?? ''), 'auto_increment') === false) {
-                $key = strtoupper($colRes['Key'] ?? '');
-                if ($key !== 'PRI') {
-                    @$pdo->exec("ALTER TABLE `$tb` ADD PRIMARY KEY (`id`)");
-                }
-                @$pdo->exec("ALTER TABLE `$tb` MODIFY COLUMN `id` INT(11) NOT NULL AUTO_INCREMENT");
-            }
-        } catch (Exception $e) {}
-    }
-
     $pdo->beginTransaction();
 
-    // 1. Insert application with automatic ID fallback for 1364 error prevention
-    $insertedAppId = 0;
-    try {
-        $appInsert = $pdo->prepare("
-            INSERT INTO applications (
-                application_id, user_id, service_id, full_name, mobile, email, district, address, status, remarks, payment_status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?, ?)
-        ");
-        $appInsert->execute([
-            $applicationId, $userId, $serviceId, $fullName, $mobile, $email, $district, $address, $remarks, $paymentStatus
-        ]);
-        $insertedAppId = (int)$pdo->lastInsertId();
-    } catch (PDOException $ex) {
-        if (strpos($ex->getMessage(), '1364') !== false || strpos($ex->getMessage(), "'id'") !== false) {
-            $nextAppId = (int)$pdo->query("SELECT IFNULL(MAX(id), 0) + 1 FROM applications")->fetchColumn();
-            $appInsertWithId = $pdo->prepare("
-                INSERT INTO applications (
-                    id, application_id, user_id, service_id, full_name, mobile, email, district, address, status, remarks, payment_status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?, ?)
-            ");
-            $appInsertWithId->execute([
-                $nextAppId, $applicationId, $userId, $serviceId, $fullName, $mobile, $email, $district, $address, $remarks, $paymentStatus
-            ]);
-            $insertedAppId = $nextAppId;
-        } else {
-            throw $ex;
-        }
-    }
+    // 1. Insert application and return generated PostgreSQL SERIAL id
+    $appInsert = $pdo->prepare("
+        INSERT INTO applications (
+            application_id, user_id, service_id, full_name, mobile, email, district, address, status, remarks, payment_status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?, ?)
+        RETURNING id
+    ");
+    $appInsert->execute([
+        $applicationId, $userId, $serviceId, $fullName, $mobile, $email, $district, $address, $remarks, $paymentStatus
+    ]);
+    $insertedAppId = (int)$appInsert->fetchColumn();
 
-    if (!$insertedAppId || $insertedAppId == 0) {
+    if (!$insertedAppId) {
         $getAppIdStmt = $pdo->prepare("SELECT id FROM applications WHERE application_id = ? LIMIT 1");
         $getAppIdStmt->execute([$applicationId]);
         $insertedAppId = (int)$getAppIdStmt->fetchColumn();
     }
 
-    // 2. Insert document records with fallback
+    // 2. Insert document records
     $docInsert = $pdo->prepare("
         INSERT INTO application_documents (application_id, document_number, document_name, file_name, file_path)
         VALUES (?, ?, ?, ?, ?)
     ");
     foreach ($uploadedDocs as $doc) {
-        try {
-            $docInsert->execute([
-                $insertedAppId,
-                $doc['doc_num'],
-                $doc['doc_name'],
-                $doc['file_name'],
-                $doc['file_path']
-            ]);
-        } catch (PDOException $ex) {
-            if (strpos($ex->getMessage(), '1364') !== false || strpos($ex->getMessage(), "'id'") !== false) {
-                $nextDocId = (int)$pdo->query("SELECT IFNULL(MAX(id), 0) + 1 FROM application_documents")->fetchColumn();
-                $docInsertWithId = $pdo->prepare("
-                    INSERT INTO application_documents (id, application_id, document_number, document_name, file_name, file_path)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                ");
-                $docInsertWithId->execute([
-                    $nextDocId,
-                    $insertedAppId,
-                    $doc['doc_num'],
-                    $doc['doc_name'],
-                    $doc['file_name'],
-                    $doc['file_path']
-                ]);
-            } else {
-                throw $ex;
-            }
-        }
+        $docInsert->execute([
+            $insertedAppId,
+            $doc['doc_num'],
+            $doc['doc_name'],
+            $doc['file_name'],
+            $doc['file_path']
+        ]);
     }
 
     // 3. Insert payment record with citizen's verified UTR number (starts as pending admin verification)
@@ -209,33 +168,13 @@ try {
     $txnId = !empty($paymentTxnId) ? $paymentTxnId : ('TXN-DSA-' . strtoupper(bin2hex(random_bytes(4))));
     $payMethod = 'UPI_ONLINE';
 
-    try {
-        $payInsert->execute([
-            $insertedAppId,
-            $service['fee'],
-            $txnId,
-            $payMethod,
-            $paymentStatus
-        ]);
-    } catch (PDOException $ex) {
-        if (strpos($ex->getMessage(), '1364') !== false || strpos($ex->getMessage(), "'id'") !== false) {
-            $nextPayId = (int)$pdo->query("SELECT IFNULL(MAX(id), 0) + 1 FROM payments")->fetchColumn();
-            $payInsertWithId = $pdo->prepare("
-                INSERT INTO payments (id, application_id, amount, transaction_id, payment_method, payment_status, utr_status)
-                VALUES (?, ?, ?, ?, ?, ?, 'pending')
-            ");
-            $payInsertWithId->execute([
-                $nextPayId,
-                $insertedAppId,
-                $service['fee'],
-                $txnId,
-                $payMethod,
-                $paymentStatus
-            ]);
-        } else {
-            throw $ex;
-        }
-    }
+    $payInsert->execute([
+        $insertedAppId,
+        $service['fee'],
+        $txnId,
+        $payMethod,
+        $paymentStatus
+    ]);
 
     $pdo->commit();
 
@@ -247,7 +186,13 @@ try {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
     }
-    header("Location: apply.php?error=" . urlencode("Application submission error: " . $e->getMessage()));
+    foreach ($uploadedDocs as $uDoc) {
+        $fullFile = __DIR__ . '/' . $uDoc['file_path'];
+        if (file_exists($fullFile) && is_file($fullFile)) {
+            @unlink($fullFile);
+        }
+    }
+    header("Location: apply.php?service_id=" . $service['id'] . "&error=" . urlencode("Application submission error: " . $e->getMessage()));
     exit;
 }
 ?>

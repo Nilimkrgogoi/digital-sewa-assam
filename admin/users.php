@@ -42,19 +42,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $err = "Citizen/User full name is required.";
     } elseif (!preg_match('/^[6-9]\d{9}$/', $mobile)) {
         $err = "Please provide a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.";
+    } elseif (!empty($email) && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $err = "Please provide a valid email address.";
     } elseif (strlen($password) < 6) {
         $err = "Password must be at least 6 characters long.";
     } else {
-        // Check if mobile already exists
-        $checkStmt = $pdo->prepare("SELECT id FROM users WHERE mobile = ? LIMIT 1");
-        $checkStmt->execute([$mobile]);
-        if ($checkStmt->fetch()) {
-            $err = "An account with mobile number $mobile already exists.";
-        } else {
-            $hashedPassword = password_hash($password, PASSWORD_DEFAULT);
-            $insertStmt = $pdo->prepare("INSERT INTO users (name, mobile, email, password, raw_password, role, status) VALUES (?, ?, ?, ?, ?, ?, ?)");
-            $insertStmt->execute([$name, $mobile, !empty($email) ? $email : null, $hashedPassword, $password, $role, $status]);
-            $msg = "🎉 New user account for '$name' (+91 $mobile) created successfully!";
+        try {
+            // Check if mobile already exists
+            $checkStmt = $pdo->prepare("SELECT id FROM users WHERE mobile = ? LIMIT 1");
+            $checkStmt->execute([$mobile]);
+            if ($checkStmt->fetch()) {
+                $err = "An account with mobile number $mobile already exists.";
+            } elseif (!empty($email)) {
+                $chkEmail = $pdo->prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1");
+                $chkEmail->execute([$email]);
+                if ($chkEmail->fetch()) {
+                    $err = "An account with email address " . htmlspecialchars($email) . " already exists.";
+                }
+            }
+            if (empty($err)) {
+                $hashedPassword = password_hash($password, PASSWORD_DEFAULT);
+                $insertStmt = $pdo->prepare("INSERT INTO users (name, mobile, email, password, raw_password, role, status) VALUES (?, ?, ?, ?, ?, ?, ?)");
+                $insertStmt->execute([$name, $mobile, !empty($email) ? $email : null, $hashedPassword, $password, $role, $status]);
+                $msg = "🎉 New user account for '" . htmlspecialchars($name) . "' (+91 $mobile) created successfully!";
+            }
+        } catch (PDOException $e) {
+            $err = "Could not create user: " . htmlspecialchars($e->getMessage());
         }
     }
 }
@@ -66,7 +79,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     $mobile = trim($_POST['mobile'] ?? '');
     $email = trim($_POST['email'] ?? '');
     $role = ($_POST['role'] === 'admin') ? 'admin' : 'user';
-    $status = ($_POST['status'] === 'blocked') ? 'blocked' : 'active';
+    $allowedEditStatuses = ['active', 'blocked', 'processing', 'pending'];
+    $status = in_array($_POST['status'] ?? '', $allowedEditStatuses) ? $_POST['status'] : 'active';
 
     if ($targetUserId <= 0) {
         $err = "Invalid user specified.";
@@ -74,20 +88,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $err = "User full name is required.";
     } elseif (!preg_match('/^[6-9]\d{9}$/', $mobile)) {
         $err = "Please enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.";
+    } elseif (!empty($email) && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $err = "Please enter a valid email address.";
     } else {
-        // Check if mobile is used by another user
-        $checkStmt = $pdo->prepare("SELECT id FROM users WHERE mobile = ? AND id != ? LIMIT 1");
-        $checkStmt->execute([$mobile, $targetUserId]);
-        if ($checkStmt->fetch()) {
-            $err = "Mobile number +91 $mobile is already registered to another user.";
-        } else {
-            // Prevent admin from blocking himself
-            if ($targetUserId === (int)$_SESSION['user_id'] && $status === 'blocked') {
-                $status = 'active';
+        try {
+            // Check if mobile is used by another user
+            $checkStmt = $pdo->prepare("SELECT id FROM users WHERE mobile = ? AND id != ? LIMIT 1");
+            $checkStmt->execute([$mobile, $targetUserId]);
+            if ($checkStmt->fetch()) {
+                $err = "Mobile number +91 $mobile is already registered to another user.";
+            } else {
+                if (!empty($email)) {
+                    $chkEmail = $pdo->prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ? LIMIT 1");
+                    $chkEmail->execute([$email, $targetUserId]);
+                    if ($chkEmail->fetch()) {
+                        $err = "Email address " . htmlspecialchars($email) . " is already used by another account.";
+                    }
+                }
+                if (empty($err)) {
+                    // Prevent admin from blocking himself
+                    if ($targetUserId === (int)$_SESSION['user_id'] && $status !== 'active') {
+                        $status = 'active';
+                    }
+                    $upd = $pdo->prepare("UPDATE users SET name = ?, mobile = ?, email = ?, role = ?, status = ? WHERE id = ?");
+                    $upd->execute([$name, $mobile, !empty($email) ? $email : null, $role, $status, $targetUserId]);
+                    $msg = "✓ Account details for citizen '" . htmlspecialchars($name) . "' (+91 $mobile) updated successfully!";
+                }
             }
-            $upd = $pdo->prepare("UPDATE users SET name = ?, mobile = ?, email = ?, role = ?, status = ? WHERE id = ?");
-            $upd->execute([$name, $mobile, !empty($email) ? $email : null, $role, $status, $targetUserId]);
-            $msg = "✓ Account details for citizen '$name' (+91 $mobile) updated successfully!";
+        } catch (PDOException $e) {
+            $err = "Could not update user: " . htmlspecialchars($e->getMessage());
         }
     }
 }
@@ -120,7 +149,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             } else {
                 $cleanMob = preg_replace('/[^0-9]/', '', $uData['mobile']);
                 if (strlen($cleanMob) === 10) $cleanMob = '91' . $cleanMob;
-                $waText = "Namaste {$uData['name']}, your Digital Sewa Assam login password has been reset by the administrator.\n\nYour new password is: {$newPass}\n\nYou can log in here: http://localhost/Website/login.php";
+                $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+                $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
+                $basePath = rtrim(dirname(dirname($_SERVER['SCRIPT_NAME'] ?? '/admin/users.php')), '/\\');
+                $loginUrl = $scheme . '://' . $host . $basePath . '/login.php';
+                $waText = "Namaste {$uData['name']}, your Digital Sewa Assam login password has been reset by the administrator.\n\nYour new password is: {$newPass}\n\nYou can log in here: {$loginUrl}";
                 $waLink = "https://wa.me/{$cleanMob}?text=" . urlencode($waText);
 
                 $msg = "✓ Password for citizen <b>{$uName}</b> (+91 {$uMob}) has been reset successfully to: <code>{$safePass}</code> &nbsp; " .
@@ -213,16 +246,20 @@ $where = "1=1";
 $params = [];
 
 if (!empty($search)) {
-    $where .= " AND (name LIKE ? OR mobile LIKE ? OR email LIKE ?)";
+    $where .= " AND (name ILIKE ? OR mobile ILIKE ? OR email ILIKE ?)";
     $term = "%$search%";
     $params[] = $term;
     $params[] = $term;
     $params[] = $term;
 }
 
-if (!empty($statusFilter) && in_array($statusFilter, ['active', 'blocked', 'processing'])) {
-    $where .= " AND status = ?";
-    $params[] = $statusFilter;
+if (!empty($statusFilter) && in_array($statusFilter, ['active', 'blocked', 'processing', 'pending'])) {
+    if ($statusFilter === 'processing') {
+        $where .= " AND status IN ('processing', 'pending')";
+    } else {
+        $where .= " AND status = ?";
+        $params[] = $statusFilter;
+    }
 }
 
 $sql = "
@@ -438,7 +475,7 @@ $blockedCitizens = $pdo->query("SELECT COUNT(*) FROM users WHERE role = 'user' A
                                             <button type="button" onclick="togglePasswordView(<?= $u['id'] ?>)" id="pwd-btn-<?= $u['id'] ?>" class="btn secondary sm" style="padding: 2px 6px; font-size: 11px; line-height: 1; border: 1px solid #cbd5e1; background: white;" title="Show/Hide Password">
                                                 👁️
                                             </button>
-                                            <button type="button" onclick="copyPasswordText('<?= htmlspecialchars(addslashes($u['raw_password'])) ?>', this)" class="btn secondary sm" style="padding: 2px 6px; font-size: 11px; line-height: 1; border: 1px solid #cbd5e1; background: white;" title="Copy to Clipboard">
+                                            <button type="button" onclick='copyPasswordText(<?= json_encode($u['raw_password']) ?>, this)' class="btn secondary sm" style="padding: 2px 6px; font-size: 11px; line-height: 1; border: 1px solid #cbd5e1; background: white;" title="Copy to Clipboard">
                                                 📋
                                             </button>
                                         </div>
@@ -531,12 +568,12 @@ $blockedCitizens = $pdo->query("SELECT COUNT(*) FROM users WHERE role = 'user' A
                                                 </form>
                                             <?php endif; ?>
                                             <!-- Edit User Button -->
-                                            <button type="button" onclick="openEditUserModal(<?= $u['id'] ?>, '<?= htmlspecialchars(addslashes($u['name'])) ?>', '<?= htmlspecialchars(addslashes($u['mobile'])) ?>', '<?= htmlspecialchars(addslashes($u['email'] ?? '')) ?>', '<?= $u['role'] ?>', '<?= $u['status'] ?>')" class="btn primary sm" style="padding: 6px 9px; font-size: 12px; font-weight: 600; background: #2563eb;" title="Edit Citizen Details (Mobile, Name, etc.)">
+                                            <button type="button" onclick='openEditUserModal(<?= (int)$u['id'] ?>, <?= json_encode($u['name']) ?>, <?= json_encode($u['mobile']) ?>, <?= json_encode($u['email'] ?? '') ?>, <?= json_encode($u['role']) ?>, <?= json_encode($u['status']) ?>)' class="btn primary sm" style="padding: 6px 9px; font-size: 12px; font-weight: 600; background: #2563eb;" title="Edit Citizen Details (Mobile, Name, etc.)">
                                                 ✏️ Edit
                                             </button>
 
                                             <!-- Reset Password Button -->
-                                            <button type="button" onclick="openResetPasswordModal(<?= $u['id'] ?>, '<?= htmlspecialchars(addslashes($u['name'])) ?>', '<?= htmlspecialchars(addslashes($u['mobile'])) ?>', '<?= $u['role'] ?>', '<?= htmlspecialchars(addslashes($u['raw_password'] ?? '')) ?>')" class="btn secondary sm" style="padding: 6px 9px; font-size: 12px; font-weight: 600;" title="Reset / Change Citizen Password">
+                                            <button type="button" onclick='openResetPasswordModal(<?= (int)$u['id'] ?>, <?= json_encode($u['name']) ?>, <?= json_encode($u['mobile']) ?>, <?= json_encode($u['role']) ?>, <?= json_encode($u['raw_password'] ?? '') ?>)' class="btn secondary sm" style="padding: 6px 9px; font-size: 12px; font-weight: 600;" title="Reset / Change Citizen Password">
                                                 🔑 Password
                                             </button>
 
@@ -568,10 +605,10 @@ $blockedCitizens = $pdo->query("SELECT COUNT(*) FROM users WHERE role = 'user' A
                                         </div>
                                     <?php else: ?>
                                         <div style="display: inline-flex; gap: 6px; align-items: center; white-space: nowrap;">
-                                            <button type="button" onclick="openEditUserModal(<?= $u['id'] ?>, '<?= htmlspecialchars(addslashes($u['name'])) ?>', '<?= htmlspecialchars(addslashes($u['mobile'])) ?>', '<?= htmlspecialchars(addslashes($u['email'] ?? '')) ?>', '<?= $u['role'] ?>', '<?= $u['status'] ?>')" class="btn primary sm" style="padding: 6px 9px; font-size: 12px; font-weight: 600; background: #2563eb;" title="Edit Your Name, Mobile & Email">
+                                            <button type="button" onclick='openEditUserModal(<?= (int)$u['id'] ?>, <?= json_encode($u['name']) ?>, <?= json_encode($u['mobile']) ?>, <?= json_encode($u['email'] ?? '') ?>, <?= json_encode($u['role']) ?>, <?= json_encode($u['status']) ?>)' class="btn primary sm" style="padding: 6px 9px; font-size: 12px; font-weight: 600; background: #2563eb;" title="Edit Your Name, Mobile & Email">
                                                 ✏️ Edit
                                             </button>
-                                            <button type="button" onclick="openResetPasswordModal(<?= $u['id'] ?>, '<?= htmlspecialchars(addslashes($u['name'])) ?>', '<?= htmlspecialchars(addslashes($u['mobile'])) ?>', 'admin', '<?= htmlspecialchars(addslashes($u['raw_password'] ?? '')) ?>')" class="btn secondary sm" style="padding: 6px 10px; font-size: 12px; font-weight: 600; color: #4338ca; border-color: #c7d2fe;" title="Change your own administrator password">
+                                            <button type="button" onclick='openResetPasswordModal(<?= (int)$u['id'] ?>, <?= json_encode($u['name']) ?>, <?= json_encode($u['mobile']) ?>, "admin", <?= json_encode($u['raw_password'] ?? '') ?>)' class="btn secondary sm" style="padding: 6px 10px; font-size: 12px; font-weight: 600; color: #4338ca; border-color: #c7d2fe;" title="Change your own administrator password">
                                                 🔑 Password
                                             </button>
                                             <span style="font-size: 11px; color: #64748b; font-style: italic;">(You)</span>
@@ -689,6 +726,7 @@ $blockedCitizens = $pdo->query("SELECT COUNT(*) FROM users WHERE role = 'user' A
                         <label for="edit_status" style="font-size: 13px; font-weight: 600;">Account Status</label>
                         <select id="edit_status" name="status" style="width: 100%; padding: 10px; border-radius: 6px; border: 1px solid #cbd5e1;">
                             <option value="active">Active</option>
+                            <option value="processing">Processing (Awaiting Approval)</option>
                             <option value="blocked">Suspended</option>
                         </select>
                     </div>
@@ -717,7 +755,7 @@ function openEditUserModal(id, name, mobile, email, role, status) {
     document.getElementById('edit_mobile').value = mobile;
     document.getElementById('edit_email').value = email;
     document.getElementById('edit_role').value = role;
-    document.getElementById('edit_status').value = status;
+    document.getElementById('edit_status').value = (status === 'pending') ? 'processing' : status;
     document.getElementById('editUserModal').style.display = 'flex';
 }
 

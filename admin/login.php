@@ -73,12 +73,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <form action="login.php" method="POST">
             <div class="form-group">
                 <label for="identifier" style="color: #cbd5e1;">Official Mobile or Email</label>
-                <input type="text" id="identifier" name="identifier" required placeholder="e.g. 9876543210" style="background: #0f172a; border-color: #334155; color: white;" value="<?= htmlspecialchars($_POST['identifier'] ?? '9876543210') ?>">
+                <input type="text" id="identifier" name="identifier" required placeholder="e.g. 9876543210 or admin email" style="background: #0f172a; border-color: #334155; color: white;" value="<?= htmlspecialchars($_POST['identifier'] ?? '') ?>">
             </div>
 
             <div class="form-group">
                 <label for="password" style="color: #cbd5e1;">Administrator Password</label>
-                <input type="password" id="password" name="password" required placeholder="Enter admin password" style="background: #0f172a; border-color: #334155; color: white;" value="Admin@123">
+                <input type="password" id="password" name="password" required placeholder="Enter admin password" style="background: #0f172a; border-color: #334155; color: white;">
             </div>
 
             <button type="submit" class="btn primary" style="width: 100%; margin-top: 10px; padding: 14px; background: #7c3aed; box-shadow: 0 4px 14px rgba(124, 58, 237, 0.4);">

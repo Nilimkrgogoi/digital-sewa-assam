@@ -1,0 +1,5 @@
+.env
+*.deb
+uploads/otp_log.txt
+.vscode/
+.DS_Store

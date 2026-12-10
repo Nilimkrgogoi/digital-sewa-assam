@@ -36,19 +36,19 @@ $initialDocs = !empty($preselectedServiceName)
     : get_service_required_documents('General');
 
 $portalSettings = get_portal_settings();
-$adminUpi = $portalSettings['upi_id'] ?? 'ju152@cnrb';
+$adminUpi = !empty($portalSettings['upi_id']) ? $portalSettings['upi_id'] : '9613167470@upi';
 $bankName = $portalSettings['bank_name'] ?? 'State Bank of India';
 $bankHolder = $portalSettings['bank_account_holder'] ?? 'Digital Sewa Assam Admin';
 $bankAccNo = $portalSettings['bank_account_no'] ?? '389201948201';
 $bankIfsc = $portalSettings['bank_ifsc'] ?? 'SBIN0000123';
 
-$payeeName = ($adminUpi === 'ju152@cnrb') ? 'NIKUMONI BORAH' : ($bankHolder ?: 'Digital Sewa Assam Admin');
+$payeeName = $bankHolder ?: 'Digital Sewa Assam Admin';
 $cleanNote = preg_replace('/[^a-zA-Z0-9 ]/', '', $preselectedServiceName . ' Fee');
 if (empty($cleanNote)) {
     $cleanNote = 'Service Processing Fee';
 }
 $formattedPreselectedFee = number_format($preselectedFee, 2, '.', '');
-$initialUpiUri = "upi://pay?pa=" . $adminUpi . "&pn=" . urlencode($payeeName) . "&am=" . $formattedPreselectedFee . "&cu=INR&tn=" . urlencode($cleanNote);
+$initialUpiUri = "upi://pay?pa=" . urlencode($adminUpi) . "&pn=" . urlencode($payeeName) . "&am=" . $formattedPreselectedFee . "&cu=INR&tn=" . urlencode($cleanNote);
 $initialQrSrc = "https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=15&data=" . urlencode($initialUpiUri);
 
 $assamDistricts = [
@@ -252,7 +252,7 @@ $assamDistricts = [
                             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 4px;">
                                 <b>Portal UPI ID:</b> 
                                 <code id="adminUpiText" style="background: #f1f5f9; padding: 3px 8px; border-radius: 6px; color: #0284c7; font-weight: 800; font-size: 13px; border: 1px solid #cbd5e1;"><?= htmlspecialchars($adminUpi) ?></code>
-                                <button type="button" onclick="navigator.clipboard.writeText('<?= htmlspecialchars($adminUpi) ?>'); alert('UPI ID copied: <?= htmlspecialchars($adminUpi) ?>');" class="btn secondary sm" style="padding: 2px 8px; font-size: 11px; background: white;">
+                                <button type="button" onclick="copyAdminUpi(this)" class="btn secondary sm" style="padding: 2px 8px; font-size: 11px; background: white;">
                                     📋 Copy
                                 </button>
                             </div>
@@ -304,7 +304,21 @@ $assamDistricts = [
 const serviceDocsMap = <?= json_encode($serviceDocsMap, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
 const defaultDocs = <?= json_encode(get_service_required_documents('General'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
 const adminUpi = <?= json_encode($adminUpi) ?>;
-const payeeName = (adminUpi === 'ju152@cnrb') ? 'NIKUMONI BORAH' : <?= json_encode($bankHolder ?: 'Digital Sewa Assam Admin') ?>;
+const payeeName = <?= json_encode($bankHolder ?: 'Digital Sewa Assam Admin') ?>;
+
+function copyAdminUpi(btn) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(adminUpi).then(() => {
+            const orig = btn.innerText;
+            btn.innerText = '✓ Copied';
+            setTimeout(() => { btn.innerText = orig; }, 1500);
+        }).catch(() => {
+            alert('UPI ID: ' + adminUpi);
+        });
+    } else {
+        alert('UPI ID: ' + adminUpi);
+    }
+}
 
 function onServiceSelectionChanged() {
     const select = document.getElementById("serviceSelect");
@@ -335,7 +349,7 @@ function onServiceSelectionChanged() {
 
     // Re-generate Dynamic UPI QR Code with exact service fee
     const cleanNote = (rawTitle + ' Fee').replace(/[^a-zA-Z0-9 ]/g, '').trim().substring(0, 30);
-    const upiUri = `upi://pay?pa=${adminUpi}&pn=${encodeURIComponent(payeeName)}&am=${feeNum.toFixed(2)}&cu=INR&tn=${encodeURIComponent(cleanNote)}`;
+    const upiUri = `upi://pay?pa=${encodeURIComponent(adminUpi)}&pn=${encodeURIComponent(payeeName)}&am=${feeNum.toFixed(2)}&cu=INR&tn=${encodeURIComponent(cleanNote)}`;
     const dynamicQrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=15&data=${encodeURIComponent(upiUri)}`;
 
     const qrImg = document.getElementById("servicePaymentQr");
@@ -376,14 +390,14 @@ function updateRequiredDocuments() {
 
     let html = '';
     for (const [key, item] of Object.entries(docs)) {
-        const requiredBadge = '<span style="color: #38bdf8; font-size: 11px; font-weight: normal;">(Upload Available File)</span>';
+        const requiredBadge = '<span style="color: #0284c7; font-size: 11px; font-weight: normal;">(Upload Available File)</span>';
         const descHtml = item.desc 
-            ? `<div style="font-size: 11px; color: #94a3b8; margin-bottom: 6px; line-height: 1.3;">${escapeHtml(item.desc)}</div>` 
+            ? `<div style="font-size: 11px; color: #64748b; margin-bottom: 6px; line-height: 1.3;">${escapeHtml(item.desc)}</div>` 
             : '';
 
         html += `
-            <div class="doc-upload-item" style="background: #0b0f19; border: 1px solid #232f48; border-radius: 8px; padding: 12px;">
-                <label for="${escapeHtml(key)}" style="font-size: 13px; font-weight: 700; color: #f1f5f9; display: block; margin-bottom: 4px;">
+            <div class="doc-upload-item" style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px;">
+                <label for="${escapeHtml(key)}" style="font-size: 13px; font-weight: 700; color: #1e293b; display: block; margin-bottom: 4px;">
                     Document ${item.num}: ${escapeHtml(item.name)} ${requiredBadge}
                 </label>
                 ${descHtml}

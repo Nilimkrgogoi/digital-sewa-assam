@@ -53,7 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     exit;
                 }
 
-                $redirectTo = !empty($_GET['redirect']) ? urldecode($_GET['redirect']) : 'dashboard.php';
+                $redirectTo = !empty($_GET['redirect']) ? safe_redirect_target(urldecode($_GET['redirect']), 'dashboard.php') : 'dashboard.php';
                 header("Location: " . $redirectTo);
                 exit;
             }
@@ -77,6 +77,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <header class="header">
     <div class="container nav">
         <?= logo_html('index.php') ?>
+        <button class="menu-btn" onclick="toggleMenu()" aria-label="Toggle Navigation">☰</button>
         <nav id="navbar">
             <a href="index.php">Home</a>
             <a href="index.php#services">Services</a>

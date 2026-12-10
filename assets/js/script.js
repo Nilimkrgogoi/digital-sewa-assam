@@ -91,6 +91,16 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 });
 
+function escapeHtmlClient(text) {
+    if (text === null || text === undefined) return '';
+    return String(text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
+
 function openStatusModal(appId, appCode, currentStatus, currentRemarks, paymentStatus, issuedDoc, docStatus, docsData) {
     const modal = document.getElementById("statusModal");
     if (!modal) return;
@@ -138,7 +148,9 @@ function openStatusModal(appId, appCode, currentStatus, currentRemarks, paymentS
 
                 const span = document.createElement("span");
                 const statBadge = isRej ? '<span style="color:#b91c1c; font-weight:700;">[❌ Rejected]</span>' : (d.status === 'verified' ? '<span style="color:#15803d; font-weight:700;">[✓ Verified]</span>' : '<span style="color:#92400e;">[⏳ In Review]</span>');
-                span.innerHTML = `<strong>${d.name}</strong> ${statBadge} <a href="../${d.file}" target="_blank" style="color:#0284c7; text-decoration:underline; margin-left:6px;">View File ↗</a>`;
+                const safeName = escapeHtmlClient(d.name);
+                const safeFile = escapeHtmlClient(String(d.file || '').replace(/^\/+/, ''));
+                span.innerHTML = `<strong>${safeName}</strong> ${statBadge} <a href="../${safeFile}" target="_blank" style="color:#0284c7; text-decoration:underline; margin-left:6px;">View File ↗</a>`;
 
                 label.appendChild(chk);
                 label.appendChild(span);

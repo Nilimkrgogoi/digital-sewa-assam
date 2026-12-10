@@ -4,8 +4,30 @@ require_once __DIR__ . '/../config/database.php';
 require_admin();
 
 $msg = sanitize($_GET['msg'] ?? '');
-$err = sanitize($_GET['err'] ?? '');
-$currentUrl = htmlspecialchars($_SERVER['REQUEST_URI'] ?? 'applications.php');
+$err = sanitize($_GET['err'] ?? $_GET['error'] ?? '');
+
+// Clean current relative URL without transient flash params
+$currentQueryParams = $_GET;
+unset($currentQueryParams['msg'], $currentQueryParams['err'], $currentQueryParams['error'], $currentQueryParams['updated']);
+$cleanReturnRelative = 'applications.php' . (!empty($currentQueryParams) ? '?' . http_build_query($currentQueryParams) : '');
+$currentUrl = htmlspecialchars($cleanReturnRelative, ENT_QUOTES, 'UTF-8');
+
+function admin_app_redirect($rawReturnUrl, $paramKey, $paramMsg) {
+    $safe = safe_redirect_target($rawReturnUrl, 'applications.php');
+    $parts = parse_url($safe);
+    $path = basename($parts['path'] ?? 'applications.php');
+    if ($path !== 'applications.php') {
+        $path = 'applications.php';
+    }
+    $q = [];
+    if (!empty($parts['query'])) {
+        parse_str($parts['query'], $q);
+        unset($q['msg'], $q['err'], $q['error'], $q['updated']);
+    }
+    $q[$paramKey] = $paramMsg;
+    header("Location: " . $path . '?' . http_build_query($q));
+    exit;
+}
 
 // Handle Quick UTR Validation Actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
@@ -19,10 +41,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $pdo->prepare("UPDATE payments SET utr_status = 'verified', payment_status = 'verified', verified_at = NOW(), verified_by = ?, verification_remarks = 'Payment verified by Admin' WHERE application_id = ?")->execute([$adminId, $appId]);
             $pdo->prepare("UPDATE applications SET payment_status = 'verified', updated_at = NOW() WHERE id = ?")->execute([$appId]);
             $pdo->commit();
-            $returnUrl = $_POST['return_url'] ?? 'applications.php';
-            $sep = (strpos($returnUrl, '?') !== false) ? '&' : '?';
-            header("Location: " . $returnUrl . $sep . "msg=" . urlencode("✓ Payment UTR verified and confirmed!"));
-            exit;
+            admin_app_redirect($_POST['return_url'] ?? 'applications.php', 'msg', "✓ Payment UTR verified and confirmed!");
         } elseif ($action === 'reject_utr') {
             $reason = sanitize($_POST['rejection_reason'] ?? 'Payment reference not found in bank statement');
             $customNote = sanitize($_POST['rejection_notes'] ?? '');
@@ -30,21 +49,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
             $pdo->beginTransaction();
             $pdo->prepare("UPDATE payments SET utr_status = 'rejected', payment_status = 'rejected', verified_at = NOW(), verified_by = ?, verification_remarks = ? WHERE application_id = ?")->execute([$adminId, $fullRemarks, $appId]);
-            $pdo->prepare("UPDATE applications SET payment_status = 'rejected', remarks = CONCAT(IFNULL(remarks, ''), IF(remarks IS NULL OR remarks='', '', ' | '), ?), updated_at = NOW() WHERE id = ?")->execute(["Payment Rejected: " . $fullRemarks, $appId]);
+            $pdo->prepare("UPDATE applications SET payment_status = 'rejected', remarks = COALESCE(NULLIF(remarks, '') || ' | ', '') || ?, updated_at = NOW() WHERE id = ?")->execute(["Payment Rejected: " . $fullRemarks, $appId]);
             $pdo->commit();
-            $returnUrl = $_POST['return_url'] ?? 'applications.php';
-            $sep = (strpos($returnUrl, '?') !== false) ? '&' : '?';
-            header("Location: " . $returnUrl . $sep . "msg=" . urlencode("❌ Payment UTR marked as invalid/rejected."));
-            exit;
+            admin_app_redirect($_POST['return_url'] ?? 'applications.php', 'msg', "❌ Payment UTR marked as invalid/rejected.");
         } elseif ($action === 'reset_utr') {
             $pdo->beginTransaction();
             $pdo->prepare("UPDATE payments SET utr_status = 'pending', payment_status = 'paid', verified_at = NULL, verified_by = NULL, verification_remarks = NULL WHERE application_id = ?")->execute([$appId]);
             $pdo->prepare("UPDATE applications SET payment_status = 'paid', updated_at = NOW() WHERE id = ?")->execute([$appId]);
             $pdo->commit();
-            $returnUrl = $_POST['return_url'] ?? 'applications.php';
-            $sep = (strpos($returnUrl, '?') !== false) ? '&' : '?';
-            header("Location: " . $returnUrl . $sep . "msg=" . urlencode("↺ UTR status reset to pending verification."));
-            exit;
+            admin_app_redirect($_POST['return_url'] ?? 'applications.php', 'msg', "↺ UTR status reset to pending verification.");
         } elseif ($action === 'reject_document') {
             $reason = sanitize($_POST['rejection_reason'] ?? 'False or invalid document uploaded');
             $customNote = sanitize($_POST['rejection_notes'] ?? '');
@@ -59,10 +72,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $pdo->prepare("UPDATE application_documents SET status = 'rejected', rejection_reason = ? WHERE application_id = ?")->execute([$fullRemarks, $appId]);
             }
             $pdo->commit();
-            $returnUrl = $_POST['return_url'] ?? 'applications.php';
-            $sep = (strpos($returnUrl, '?') !== false) ? '&' : '?';
-            header("Location: " . $returnUrl . $sep . "msg=" . urlencode("❌ Document rejected as false/invalid. Citizen has been notified to re-upload."));
-            exit;
+            admin_app_redirect($_POST['return_url'] ?? 'applications.php', 'msg', "❌ Document rejected as false/invalid. Citizen has been notified to re-upload.");
         } elseif ($action === 'verify_document') {
             $docId = (int)($_POST['document_id'] ?? 0);
             $pdo->beginTransaction();
@@ -78,10 +88,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $pdo->prepare("UPDATE application_documents SET status = 'verified', rejection_reason = NULL WHERE application_id = ?")->execute([$appId]);
             }
             $pdo->commit();
-            $returnUrl = $_POST['return_url'] ?? 'applications.php';
-            $sep = (strpos($returnUrl, '?') !== false) ? '&' : '?';
-            header("Location: " . $returnUrl . $sep . "msg=" . urlencode("✓ Document(s) marked as verified & authentic."));
-            exit;
+            admin_app_redirect($_POST['return_url'] ?? 'applications.php', 'msg', "✓ Document(s) marked as verified & authentic.");
         } elseif ($action === 'delete_single_document') {
             $docId = (int)($_POST['document_id'] ?? 0);
             $appId = (int)($_POST['application_id'] ?? 0);
@@ -95,11 +102,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         @unlink($filePath);
                     }
                     $pdo->prepare("DELETE FROM application_documents WHERE id = ?")->execute([$docId]);
-                    $docName = htmlspecialchars($doc['document_name'] ?? 'Document');
-                    $returnUrl = $_POST['return_url'] ?? 'applications.php';
-                    $sep = (strpos($returnUrl, '?') !== false) ? '&' : '?';
-                    header("Location: " . $returnUrl . $sep . "msg=" . urlencode("🗑 Document file '{$docName}' deleted from server storage to free space."));
-                    exit;
+                    $docName = $doc['document_name'] ?? 'Document';
+                    admin_app_redirect($_POST['return_url'] ?? 'applications.php', 'msg', "🗑 Document file '{$docName}' deleted from server storage to free space.");
                 }
             }
         } elseif ($action === 'delete_app_documents') {
@@ -121,12 +125,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     }
                 }
                 $pdo->prepare("DELETE FROM application_documents WHERE application_id = ?")->execute([$appId]);
-                $pdo->prepare("UPDATE applications SET remarks = CONCAT(IFNULL(remarks, ''), IF(remarks IS NULL OR remarks='', '', ' | '), '[Citizen Uploaded Docs Deleted to Free Server Storage]'), updated_at = NOW() WHERE id = ?")->execute([$appId]);
+                $pdo->prepare("UPDATE applications SET remarks = COALESCE(NULLIF(remarks, '') || ' | ', '') || '[Citizen Uploaded Docs Deleted to Free Server Storage]', updated_at = NOW() WHERE id = ?")->execute([$appId]);
                 
-                $returnUrl = $_POST['return_url'] ?? 'applications.php';
-                $sep = (strpos($returnUrl, '?') !== false) ? '&' : '?';
-                header("Location: " . $returnUrl . $sep . "msg=" . urlencode("🗑 Successfully deleted all uploaded citizen document files ({$deletedFileCount} files removed) to free server storage."));
-                exit;
+                admin_app_redirect($_POST['return_url'] ?? 'applications.php', 'msg', "🗑 Successfully deleted all uploaded citizen document files ({$deletedFileCount} files removed) to free server storage.");
             }
         } elseif ($action === 'purge_completed_docs') {
             $stmt = $pdo->prepare("
@@ -154,13 +155,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             if (!empty($appIdsUpdated)) {
                 $appIdList = implode(',', array_map('intval', array_keys($appIdsUpdated)));
                 $pdo->exec("DELETE FROM application_documents WHERE application_id IN ($appIdList)");
-                $pdo->exec("UPDATE applications SET remarks = CONCAT(IFNULL(remarks, ''), IF(remarks IS NULL OR remarks='', '', ' | '), '[Uploaded Citizen Docs Cleaned to Free Storage]') WHERE id IN ($appIdList)");
+                $pdo->exec("UPDATE applications SET remarks = COALESCE(NULLIF(remarks, '') || ' | ', '') || '[Uploaded Citizen Docs Cleaned to Free Storage]' WHERE id IN ($appIdList)");
             }
 
-            $returnUrl = $_POST['return_url'] ?? 'applications.php';
-            $sep = (strpos($returnUrl, '?') !== false) ? '&' : '?';
-            header("Location: " . $returnUrl . $sep . "msg=" . urlencode("🧹 Bulk Storage Cleanup Completed! Permanently deleted {$deletedCount} document file(s) across completed applications to free server disk space."));
-            exit;
+            admin_app_redirect($_POST['return_url'] ?? 'applications.php', 'msg', "🧹 Bulk Storage Cleanup Completed! Permanently deleted {$deletedCount} document file(s) across completed applications to free server disk space.");
         }
     }
 }
@@ -207,7 +205,7 @@ if (!empty($utrFilter) && in_array($utrFilter, ['pending', 'verified', 'rejected
 
 $validateUtr = sanitize($_GET['validate_utr'] ?? '');
 if (!empty($validateUtr)) {
-    $where[] = "(p.transaction_id LIKE ? OR a.application_id LIKE ?)";
+    $where[] = "(p.transaction_id ILIKE ? OR a.application_id ILIKE ?)";
     $cleanUtr = "%" . $validateUtr . "%";
     $params[] = $cleanUtr;
     $params[] = $cleanUtr;
@@ -215,7 +213,7 @@ if (!empty($validateUtr)) {
 
 $search = sanitize($_GET['search'] ?? '');
 if (!empty($search)) {
-    $where[] = "(a.application_id LIKE ? OR a.full_name LIKE ? OR a.mobile LIKE ? OR a.district LIKE ? OR p.transaction_id LIKE ?)";
+    $where[] = "(a.application_id ILIKE ? OR a.full_name ILIKE ? OR a.mobile ILIKE ? OR a.district ILIKE ? OR p.transaction_id ILIKE ?)";
     $term = "%$search%";
     $params[] = $term;
     $params[] = $term;
@@ -232,7 +230,11 @@ $sql = "
            u.name as verifier_name
     FROM applications a
     JOIN services s ON a.service_id = s.id
-    LEFT JOIN payments p ON p.application_id = a.id
+    LEFT JOIN (
+        SELECT p1.* FROM payments p1
+        INNER JOIN (SELECT application_id, MAX(id) AS max_id FROM payments GROUP BY application_id) pm
+        ON p1.id = pm.max_id
+    ) p ON p.application_id = a.id
     LEFT JOIN users u ON p.verified_by = u.id
     WHERE $whereClause
     ORDER BY a.created_at DESC
@@ -250,12 +252,8 @@ try {
     $totalPendingDocs = (int)$pdo->query("SELECT COUNT(*) FROM applications WHERE document_status = 'pending'")->fetchColumn();
     $totalRejectedDocs = (int)$pdo->query("SELECT COUNT(*) FROM applications WHERE document_status = 'rejected'")->fetchColumn();
 } catch (Exception $e) {
-    $appCols = $pdo->query("SHOW COLUMNS FROM applications")->fetchAll(PDO::FETCH_COLUMN);
-    if (!in_array('document_status', $appCols)) {
-        $pdo->exec("ALTER TABLE applications ADD COLUMN document_status ENUM('pending','verified','rejected') DEFAULT 'pending'");
-    }
-    $totalPendingDocs = (int)($pdo->query("SELECT COUNT(*) FROM applications WHERE document_status = 'pending'")->fetchColumn() ?? 0);
-    $totalRejectedDocs = (int)($pdo->query("SELECT COUNT(*) FROM applications WHERE document_status = 'rejected'")->fetchColumn() ?? 0);
+    $totalPendingDocs = 0;
+    $totalRejectedDocs = 0;
 }
 ?>
 <!DOCTYPE html>
@@ -398,7 +396,7 @@ try {
             </div>
             <!-- Quick Filter Pills -->
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                <a href="applications.php" class="btn secondary sm" style="<?= empty($utrFilter) && empty($validateUtr) ? 'background:white; color:white;' : '' ?>">
+                <a href="applications.php" class="btn secondary sm" style="<?= empty($utrFilter) && empty($validateUtr) ? 'background:#0284c7; color:white; border-color:#0284c7;' : '' ?>">
                     All (<?= count($applications) ?>)
                 </a>
                 <a href="applications.php?utr_status=pending" class="btn sm" style="<?= ($utrFilter === 'pending') ? 'background:#d97706; color:white;' : 'background:#fef3c7; color:#92400e; border:1px solid #fde68a;' ?>">
@@ -655,7 +653,7 @@ try {
                                                             </form>
                                                         <?php endif; ?>
                                                         <?php if (!$isDocRej): ?>
-                                                            <button type="button" onclick="openRejectDocModal(<?= $app['id'] ?>, '<?= htmlspecialchars(addslashes($app['application_id'])) ?>', <?= $d['id'] ?>, '<?= htmlspecialchars(addslashes($d['document_name'] ?? 'Document')) ?>')" style="background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 4px; padding: 2px 6px; font-size: 10px; font-weight: 700; cursor: pointer;" title="Reject false or invalid document">
+                                                            <button type="button" onclick='openRejectDocModal(<?= (int)$app['id'] ?>, <?= json_encode($app['application_id']) ?>, <?= (int)$d['id'] ?>, <?= json_encode($d['document_name'] ?? 'Document') ?>)' style="background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 4px; padding: 2px 6px; font-size: 10px; font-weight: 700; cursor: pointer;" title="Reject false or invalid document">
                                                                 ❌ Flag
                                                             </button>
                                                         <?php endif; ?>
@@ -759,7 +757,7 @@ try {
                                                 </form>
 
                                                 <!-- Reject Button (Modal Trigger) -->
-                                                <button type="button" onclick="openRejectUtrModal(<?= $app['id'] ?>, '<?= htmlspecialchars(addslashes($app['application_id'])) ?>', '<?= htmlspecialchars(addslashes($app['payment_utr'])) ?>', '<?= $app['fee'] ?>')" class="btn sm" style="background: #dc2626; color: white; padding: 4px 9px; font-size: 11px; font-weight: 700; border-radius: 6px;">
+                                                <button type="button" onclick='openRejectUtrModal(<?= (int)$app['id'] ?>, <?= json_encode($app['application_id']) ?>, <?= json_encode($app['payment_utr']) ?>, <?= json_encode($app['fee']) ?>)' class="btn sm" style="background: #dc2626; color: white; padding: 4px 9px; font-size: 11px; font-weight: 700; border-radius: 6px;">
                                                     ❌ Reject
                                                 </button>
                                             <?php else: ?>
@@ -781,7 +779,7 @@ try {
                                 </td>
                                 <td>
                                     <div style="display: flex; flex-direction: column; gap: 6px;">
-                                        <button onclick="openStatusModal('<?= $app['id'] ?>', '<?= htmlspecialchars(addslashes($app['application_id'])) ?>', '<?= $app['status'] ?>', '<?= htmlspecialchars(addslashes($app['remarks'] ?? '')) ?>', '<?= $app['payment_status'] ?>', '<?= htmlspecialchars(addslashes($app['issued_document'] ?? '')) ?>', '<?= $app['document_status'] ?? 'pending' ?>', '<?= $docsJson ?>')" class="btn primary sm" style="background: #7c3aed; white-space: nowrap;">
+                                        <button onclick='openStatusModal(<?= (int)$app['id'] ?>, <?= json_encode($app['application_id']) ?>, <?= json_encode($app['status']) ?>, <?= json_encode($app['remarks'] ?? '') ?>, <?= json_encode($app['payment_status']) ?>, <?= json_encode($app['issued_document'] ?? '') ?>, <?= json_encode($app['document_status'] ?? 'pending') ?>, <?= json_encode($docsList) ?>)' class="btn primary sm" style="background: #7c3aed; white-space: nowrap;">
                                             Change Status
                                         </button>
                                         <a href="../track.php?app_id=<?= urlencode($app['application_id']) ?>" target="_blank" class="btn secondary sm" style="white-space: nowrap;">

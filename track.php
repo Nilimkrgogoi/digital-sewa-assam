@@ -11,22 +11,38 @@ $error = '';
 // Handle citizen resubmission of corrected UTR if previously rejected
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'resubmit_utr') {
     $targetAppId = sanitize($_POST['application_id'] ?? '');
+    if (empty($appId) && !empty($targetAppId)) {
+        $appId = $targetAppId;
+    }
     $newUtr = sanitize($_POST['new_utr'] ?? '');
     $cleanUtr = preg_replace('/[^0-9]/', '', $newUtr);
 
     if (empty($newUtr) || strlen($cleanUtr) !== 12 || strlen($newUtr) !== 12) {
         $error = "Please enter a valid 12-digit numeric UPI / Bank Transaction Reference (UTR). Not allowed more or less than 12 digits.";
     } else {
-        $checkApp = $pdo->prepare("SELECT id FROM applications WHERE application_id = ?");
-        $checkApp->execute([$targetAppId]);
-        $appRow = $checkApp->fetch();
-        if ($appRow) {
-            $pdo->beginTransaction();
-            $pdo->prepare("UPDATE payments SET transaction_id = ?, utr_status = 'pending', payment_status = 'paid', verification_remarks = 'Corrected UTR resubmitted by citizen' WHERE application_id = ?")->execute([$cleanUtr, $appRow['id']]);
-            $pdo->prepare("UPDATE applications SET payment_status = 'paid', updated_at = NOW() WHERE id = ?")->execute([$appRow['id']]);
-            $pdo->commit();
-            header("Location: track.php?app_id=" . urlencode($targetAppId) . "&utr_updated=1");
-            exit;
+        try {
+            $checkApp = $pdo->prepare("SELECT a.id, s.fee FROM applications a JOIN services s ON a.service_id = s.id WHERE a.application_id = ?");
+            $checkApp->execute([$targetAppId]);
+            $appRow = $checkApp->fetch();
+            if ($appRow) {
+                $pdo->beginTransaction();
+                $updPay = $pdo->prepare("UPDATE payments SET transaction_id = ?, utr_status = 'pending', payment_status = 'paid', verification_remarks = 'Corrected UTR resubmitted by citizen' WHERE application_id = ?");
+                $updPay->execute([$cleanUtr, $appRow['id']]);
+                if ($updPay->rowCount() === 0) {
+                    $pdo->prepare("INSERT INTO payments (application_id, amount, transaction_id, payment_method, payment_status, utr_status, verification_remarks) VALUES (?, ?, ?, 'UPI_ONLINE', 'paid', 'pending', 'UTR submitted by citizen')")->execute([$appRow['id'], $appRow['fee'], $cleanUtr]);
+                }
+                $pdo->prepare("UPDATE applications SET payment_status = 'paid', updated_at = NOW() WHERE id = ?")->execute([$appRow['id']]);
+                $pdo->commit();
+                header("Location: track.php?app_id=" . urlencode($targetAppId) . "&utr_updated=1");
+                exit;
+            } else {
+                $error = "Application not found for UTR resubmission.";
+            }
+        } catch (Exception $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            $error = "Failed to update UTR: " . htmlspecialchars($e->getMessage());
         }
     }
 }

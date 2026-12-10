@@ -40,29 +40,75 @@ if (empty($appIdentifier) || !in_array($status, $allowedStatuses)) {
 
 // Check for admin-uploaded document/certificate
 $issuedDocPath = null;
-if (isset($_FILES['issued_document']) && $_FILES['issued_document']['error'] === UPLOAD_ERR_OK) {
+if (isset($_FILES['issued_document']) && $_FILES['issued_document']['error'] !== UPLOAD_ERR_NO_FILE) {
+    if ($_FILES['issued_document']['error'] !== UPLOAD_ERR_OK) {
+        header("Location: applications.php?err=" . urlencode("Failed to upload issued document (upload error code: " . $_FILES['issued_document']['error'] . ")."));
+        exit;
+    }
     $fileTmp = $_FILES['issued_document']['tmp_name'];
     $origName = $_FILES['issued_document']['name'];
     $fileSize = $_FILES['issued_document']['size'];
     $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
 
     $allowedExts = ['pdf', 'jpg', 'jpeg', 'png'];
-    if (in_array($ext, $allowedExts) && $fileSize <= 10 * 1024 * 1024) {
-        $issuedDir = __DIR__ . '/../uploads/issued/';
-        if (!is_dir($issuedDir)) {
-            @mkdir($issuedDir, 0777, true);
-        }
-        @chmod($issuedDir, 0777);
-        $safeName = 'cert_' . date('YmdHis') . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
-        if (@move_uploaded_file($fileTmp, $issuedDir . $safeName)) {
-            @chmod($issuedDir . $safeName, 0666);
-            $issuedDocPath = 'uploads/issued/' . $safeName;
-        }
+    if (!in_array($ext, $allowedExts)) {
+        header("Location: applications.php?err=" . urlencode("Invalid issued document format. Only PDF, JPG, and PNG are allowed."));
+        exit;
+    }
+    if ($fileSize > 10 * 1024 * 1024) {
+        header("Location: applications.php?err=" . urlencode("Issued document exceeds 10MB limit."));
+        exit;
+    }
+    $issuedDir = __DIR__ . '/../uploads/issued/';
+    if (!is_dir($issuedDir)) {
+        @mkdir($issuedDir, 0777, true);
+    }
+    @chmod($issuedDir, 0777);
+    $safeName = 'cert_' . date('YmdHis') . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
+    if (@move_uploaded_file($fileTmp, $issuedDir . $safeName)) {
+        @chmod($issuedDir . $safeName, 0666);
+        $issuedDocPath = 'uploads/issued/' . $safeName;
+    } else {
+        header("Location: applications.php?err=" . urlencode("Could not save issued document to server storage."));
+        exit;
     }
 }
 
 try {
     $pdo->beginTransaction();
+
+    // Resolve integer primary key once cleanly (avoids PostgreSQL type mismatch on id vs application_id)
+    if (ctype_digit((string)$appIdentifier)) {
+        $getAppId = $pdo->prepare("SELECT id FROM applications WHERE id = ? LIMIT 1");
+        $getAppId->execute([(int)$appIdentifier]);
+    } else {
+        $getAppId = $pdo->prepare("SELECT id FROM applications WHERE application_id = ? LIMIT 1");
+        $getAppId->execute([$appIdentifier]);
+    }
+    $appRow = $getAppId->fetch();
+    if (!$appRow) {
+        throw new Exception("Application record not found.");
+    }
+    $realAppId = (int)$appRow['id'];
+
+    // If admin checked delete_user_docs, purge physical uploaded files and DB records for this application
+    if (isset($_POST['delete_user_docs']) && ($_POST['delete_user_docs'] == '1' || $_POST['delete_user_docs'] == 'yes')) {
+        $docStmt = $pdo->prepare("SELECT file_path FROM application_documents WHERE application_id = ?");
+        $docStmt->execute([$realAppId]);
+        $files = $docStmt->fetchAll(PDO::FETCH_COLUMN);
+        foreach ($files as $f) {
+            if (!empty($f)) {
+                $fullP = __DIR__ . '/../' . ltrim($f, '/\\');
+                if (file_exists($fullP) && is_file($fullP)) {
+                    @unlink($fullP);
+                }
+            }
+        }
+        $pdo->prepare("DELETE FROM application_documents WHERE application_id = ?")->execute([$realAppId]);
+        if (strpos($remarks, '[Uploaded Citizen Docs Cleaned') === false) {
+            $remarks = !empty($remarks) ? ($remarks . " | [Uploaded Citizen Docs Cleaned to Free Server Storage]") : "[Uploaded Citizen Docs Cleaned to Free Server Storage]";
+        }
+    }
 
     // Prepare update parameters
     $queryParts = ["status = ?", "remarks = ?", "updated_at = NOW()"];
@@ -72,18 +118,17 @@ try {
         $queryParts[] = "payment_status = ?";
         $bindings[] = $paymentStatus;
 
-        $utrStatus = ($paymentStatus === 'verified') ? 'verified' : (($paymentStatus === 'rejected') ? 'rejected' : (($paymentStatus === 'paid') ? 'verified' : 'pending'));
+        $utrStatus = ($paymentStatus === 'verified') ? 'verified' : (($paymentStatus === 'rejected') ? 'rejected' : 'pending');
         $verifiedAt = in_array($utrStatus, ['verified', 'rejected']) ? date('Y-m-d H:i:s') : null;
         $verifiedBy = in_array($utrStatus, ['verified', 'rejected']) ? ($_SESSION['user_id'] ?? null) : null;
 
-        // Also update payments table with UTR verification info
+        // Update payments table with UTR verification info
         $payUpdate = $pdo->prepare("
-            UPDATE payments p
-            JOIN applications a ON p.application_id = a.id
-            SET p.payment_status = ?, p.utr_status = ?, p.verified_at = ?, p.verified_by = ?
-            WHERE a.id = ? OR a.application_id = ?
+            UPDATE payments
+            SET payment_status = ?, utr_status = ?, verified_at = ?, verified_by = ?
+            WHERE application_id = ?
         ");
-        $payUpdate->execute([$paymentStatus, $utrStatus, $verifiedAt, $verifiedBy, $appIdentifier, $appIdentifier]);
+        $payUpdate->execute([$paymentStatus, $utrStatus, $verifiedAt, $verifiedBy, $realAppId]);
     }
 
     // Document status handling
@@ -91,56 +136,23 @@ try {
         $queryParts[] = "document_status = ?";
         $bindings[] = $documentStatus;
 
-        // Fetch application ID primary key
-        $getAppId = $pdo->prepare("SELECT id FROM applications WHERE id = ? OR application_id = ? LIMIT 1");
-        $getAppId->execute([$appIdentifier, $appIdentifier]);
-        $appRow = $getAppId->fetch();
-
-        if ($appRow) {
-            $realAppId = $appRow['id'];
-            if ($documentStatus === 'rejected') {
-                $rejReasonText = !empty($docRejectReason) ? $docRejectReason : "Document rejected as false or invalid";
-                if (!empty($rejectedDocIds) && is_array($rejectedDocIds)) {
-                    $cleanDocIds = array_map('intval', $rejectedDocIds);
-                    $inPlaceholders = implode(',', array_fill(0, count($cleanDocIds), '?'));
-                    $docUpd = $pdo->prepare("UPDATE application_documents SET status = 'rejected', rejection_reason = ? WHERE application_id = ? AND id IN ($inPlaceholders)");
-                    $docUpd->execute(array_merge([$rejReasonText, $realAppId], $cleanDocIds));
-                } else {
-                    $docUpd = $pdo->prepare("UPDATE application_documents SET status = 'rejected', rejection_reason = ? WHERE application_id = ?");
-                    $docUpd->execute([$rejReasonText, $realAppId]);
-                }
-            } elseif ($documentStatus === 'verified') {
-                $docUpd = $pdo->prepare("UPDATE application_documents SET status = 'verified', rejection_reason = NULL WHERE application_id = ?");
-                $docUpd->execute([$realAppId]);
-            } elseif ($documentStatus === 'pending') {
-                $docUpd = $pdo->prepare("UPDATE application_documents SET status = 'pending' WHERE application_id = ?");
-                $docUpd->execute([$realAppId]);
+        if ($documentStatus === 'rejected') {
+            $rejReasonText = !empty($docRejectReason) ? $docRejectReason : "Document rejected as false or invalid";
+            if (!empty($rejectedDocIds) && is_array($rejectedDocIds)) {
+                $cleanDocIds = array_map('intval', $rejectedDocIds);
+                $inPlaceholders = implode(',', array_fill(0, count($cleanDocIds), '?'));
+                $docUpd = $pdo->prepare("UPDATE application_documents SET status = 'rejected', rejection_reason = ? WHERE application_id = ? AND id IN ($inPlaceholders)");
+                $docUpd->execute(array_merge([$rejReasonText, $realAppId], $cleanDocIds));
+            } else {
+                $docUpd = $pdo->prepare("UPDATE application_documents SET status = 'rejected', rejection_reason = ? WHERE application_id = ?");
+                $docUpd->execute([$rejReasonText, $realAppId]);
             }
-        }
-    }
-
-    // If admin checked delete_user_docs, purge physical uploaded files and DB records for this application
-    if (isset($_POST['delete_user_docs']) && ($_POST['delete_user_docs'] == '1' || $_POST['delete_user_docs'] == 'yes')) {
-        $getAppId = $pdo->prepare("SELECT id FROM applications WHERE id = ? OR application_id = ? LIMIT 1");
-        $getAppId->execute([$appIdentifier, $appIdentifier]);
-        $appRow = $getAppId->fetch();
-        if ($appRow) {
-            $rId = (int)$appRow['id'];
-            $docStmt = $pdo->prepare("SELECT file_path FROM application_documents WHERE application_id = ?");
-            $docStmt->execute([$rId]);
-            $files = $docStmt->fetchAll(PDO::FETCH_COLUMN);
-            foreach ($files as $f) {
-                if (!empty($f)) {
-                    $fullP = __DIR__ . '/../' . ltrim($f, '/\\');
-                    if (file_exists($fullP) && is_file($fullP)) {
-                        @unlink($fullP);
-                    }
-                }
-            }
-            $pdo->prepare("DELETE FROM application_documents WHERE application_id = ?")->execute([$rId]);
-            if (strpos($remarks, '[Uploaded Citizen Docs Cleaned') === false) {
-                $remarks = !empty($remarks) ? ($remarks . " | [Uploaded Citizen Docs Cleaned to Free Server Storage]") : "[Uploaded Citizen Docs Cleaned to Free Server Storage]";
-            }
+        } elseif ($documentStatus === 'verified') {
+            $docUpd = $pdo->prepare("UPDATE application_documents SET status = 'verified', rejection_reason = NULL WHERE application_id = ?");
+            $docUpd->execute([$realAppId]);
+        } elseif ($documentStatus === 'pending') {
+            $docUpd = $pdo->prepare("UPDATE application_documents SET status = 'pending' WHERE application_id = ?");
+            $docUpd->execute([$realAppId]);
         }
     }
 
@@ -149,10 +161,9 @@ try {
         $bindings[] = $issuedDocPath;
     }
 
-    $bindings[] = $appIdentifier;
-    $bindings[] = $appIdentifier;
+    $bindings[] = $realAppId;
 
-    $sql = "UPDATE applications SET " . implode(", ", $queryParts) . " WHERE id = ? OR application_id = ?";
+    $sql = "UPDATE applications SET " . implode(", ", $queryParts) . " WHERE id = ?";
     $stmt = $pdo->prepare($sql);
     $stmt->execute($bindings);
 
@@ -163,7 +174,22 @@ try {
         exit;
     }
 
-    $referer = $_SERVER['HTTP_REFERER'] ?? 'applications.php';
+    $referer = 'applications.php';
+    if (!empty($_SERVER['HTTP_REFERER'])) {
+        $refParts = parse_url($_SERVER['HTTP_REFERER']);
+        $refPath = basename($refParts['path'] ?? '');
+        if (in_array($refPath, ['applications.php', 'dashboard.php'])) {
+            $refQuery = '';
+            if (!empty($refParts['query'])) {
+                parse_str($refParts['query'], $qArr);
+                unset($qArr['updated'], $qArr['msg'], $qArr['err'], $qArr['error']);
+                if (!empty($qArr)) {
+                    $refQuery = '?' . http_build_query($qArr);
+                }
+            }
+            $referer = $refPath . $refQuery;
+        }
+    }
     $separator = (strpos($referer, '?') !== false) ? '&' : '?';
     header("Location: " . $referer . $separator . "updated=1");
     exit;

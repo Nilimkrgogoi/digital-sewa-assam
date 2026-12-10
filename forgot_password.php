@@ -58,6 +58,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 <header class="header">
     <div class="container nav">
         <?= logo_html('index.php') ?>
+        <button class="menu-btn" onclick="toggleMenu()" aria-label="Toggle Navigation">☰</button>
         <nav id="navbar">
             <a href="index.php">Home</a>
             <a href="index.php#services">Services</a>
@@ -90,10 +91,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             <?php if (!empty($successMsg)): ?>
                 <div class="alert alert-success" style="background: #f0fdf4; border: 1px solid #bbf7d0; color: #15803d; border-radius: 10px; padding: 16px; margin-bottom: 24px;">
                     <div style="font-weight: 700; font-size: 15px; margin-bottom: 6px;">✓ Request Sent Successfully!</div>
-                    <div style="font-size: 13px; line-height: 1.5;"><?= $successMsg ?></div>
+                    <div style="font-size: 13px; line-height: 1.5;"><?= htmlspecialchars($successMsg) ?></div>
                     <?php if (!empty($waRedirectUrl)): ?>
                         <div style="margin-top: 14px;">
-                            <a href="<?= $waRedirectUrl ?>" target="_blank" class="btn success" style="background: #25d366; color: white; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; padding: 10px 20px; font-weight: 700; border-radius: 8px; font-size: 14px;">
+                            <a href="<?= htmlspecialchars($waRedirectUrl) ?>" target="_blank" class="btn success" style="background: #25d366; color: white; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; padding: 10px 20px; font-weight: 700; border-radius: 8px; font-size: 14px;">
                                 💬 Open WhatsApp Chat with Admin →
                             </a>
                         </div>
@@ -103,7 +104,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
             <?php if (!empty($errorMsg)): ?>
                 <div class="alert alert-danger" style="margin-bottom: 20px;">
-                    ⚠️ <?= $errorMsg ?>
+                    ⚠️ <?= htmlspecialchars($errorMsg) ?>
                 </div>
             <?php endif; ?>
 
@@ -135,7 +136,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 </div>
 
                 <div style="margin-top: 14px; font-size: 12px; color: #64748b; text-align: center;">
-                    ✉️ Email: <a href="mailto:digitalesewa.csc@gmail.com" style="color: #0284c7; text-decoration: underline;">digitalesewa.csc@gmail.com</a> &nbsp;•&nbsp; 📍 Digital Sewa Kendra, Nagaon, Assam
+                    ✉️ Email: <a href="mailto:digitalsewa.csc@gmail.com" style="color: #0284c7; text-decoration: underline;">digitalsewa.csc@gmail.com</a> &nbsp;•&nbsp; 📍 Digital Sewa Kendra, Nagaon, Assam
                 </div>
             </div>
 

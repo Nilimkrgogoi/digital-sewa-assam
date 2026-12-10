@@ -364,13 +364,13 @@ function get_service_icon($name) {
                         Official citizen facilitation service point for physical document verification and assistance in Nagaon, Assam.
                     </p>
                     <div style="font-size: 15px; font-weight: 700; color: #0f172a; margin-bottom: 6px; word-break: break-all;">
-                        digitalesewa.csc@gmail.com
+                        digitalsewa.csc@gmail.com
                     </div>
                     <span style="font-size: 12px; color: #64748b; display: block; margin-bottom: 20px;">
                         Nagaon, Assam - PIN: 782001
                     </span>
                 </div>
-                <a href="mailto:digitalesewa.csc@gmail.com?subject=Citizen%20Service%20Inquiry%20-%20Digital%20Sewa%20Assam" class="btn secondary" style="width: 100%; justify-content: center; padding: 12px; font-size: 14px; font-weight: 700; text-decoration: none;">
+                <a href="mailto:digitalsewa.csc@gmail.com?subject=Citizen%20Service%20Inquiry%20-%20Digital%20Sewa%20Assam" class="btn secondary" style="width: 100%; justify-content: center; padding: 12px; font-size: 14px; font-weight: 700; text-decoration: none;">
                     ✉️ Send Official Email
                 </a>
             </div>
@@ -405,7 +405,7 @@ function get_service_icon($name) {
                 <div class="form-group">
                     <label for="contact_service" style="font-weight: 700; color: #1e293b; font-size: 13px;">Service You Need Assistance With</label>
                     <select id="contact_service" name="service_name" style="background: #f8fafc; border: 1px solid #cbd5e1; color: #0f172a;">
-                        <option value="General Query">-- General Inquiry / Question --</option>
+                        <option value="General Inquiry">-- General Inquiry / Question --</option>
                         <?php foreach ($services as $svc): ?>
                             <option value="<?= htmlspecialchars($svc['service_name']) ?>">
                                 <?= htmlspecialchars($svc['service_name']) ?>
@@ -463,7 +463,7 @@ function get_service_icon($name) {
         <div>
             <h4>Citizen Helpdesk</h4>
             <p style="margin-bottom: 8px;">📞 <b>+91 9613167470</b></p>
-            <p style="margin-bottom: 8px;">✉️ digitalesewa.csc@gmail.com</p>
+            <p style="margin-bottom: 8px;">✉️ digitalsewa.csc@gmail.com</p>
             <p style="font-size: 13px; color: #94a3b8;">
                 Government Citizen Facilitation Services<br>
                 Nagaon, Assam, India

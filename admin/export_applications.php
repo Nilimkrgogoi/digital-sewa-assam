@@ -13,7 +13,7 @@ $where = "1=1";
 $params = [];
 
 if (!empty($search)) {
-    $where .= " AND (a.application_id LIKE ? OR a.full_name LIKE ? OR a.mobile LIKE ? OR a.district LIKE ? OR s.service_name LIKE ? OR p.transaction_id LIKE ?)";
+    $where .= " AND (a.application_id ILIKE ? OR a.full_name ILIKE ? OR a.mobile ILIKE ? OR a.district ILIKE ? OR s.service_name ILIKE ? OR p.transaction_id ILIKE ?)";
     $term = "%$search%";
     $params[] = $term;
     $params[] = $term;
@@ -65,7 +65,11 @@ $sql = "
         a.updated_at
     FROM applications a
     JOIN services s ON a.service_id = s.id
-    LEFT JOIN payments p ON p.application_id = a.id
+    LEFT JOIN (
+        SELECT p1.* FROM payments p1
+        INNER JOIN (SELECT application_id, MAX(id) AS max_id FROM payments GROUP BY application_id) pm
+        ON p1.id = pm.max_id
+    ) p ON p.application_id = a.id
     WHERE $where
     ORDER BY a.created_at DESC
 ";

@@ -13,12 +13,12 @@ $bankName = $settings['bank_name'] ?? 'State Bank of India';
 $bankHolder = $settings['bank_account_holder'] ?? 'Digital Sewa Assam Admin';
 $bankAcc = $settings['bank_account_no'] ?? '';
 $bankIfsc = $settings['bank_ifsc'] ?? '';
-$upiId = $settings['upi_id'] ?? 'assam.digital@upi';
+$upiId = !empty($settings['upi_id']) ? $settings['upi_id'] : '9613167470@upi';
 
 // Dynamic UPI URI with the exact platform fee amount
 $formattedFee = number_format($platformFee, 2, '.', '');
-$payeeName = ($upiId === 'ju152@cnrb') ? 'NIKUMONI BORAH' : ($bankHolder ?: 'Digital Sewa Assam Admin');
-$upiPayUri = "upi://pay?pa=" . $upiId . "&pn=" . urlencode($payeeName) . "&am=" . $formattedFee . "&cu=INR&tn=" . urlencode("PlatformFee");
+$payeeName = $bankHolder ?: 'Digital Sewa Assam Admin';
+$upiPayUri = "upi://pay?pa=" . urlencode($upiId) . "&pn=" . urlencode($payeeName) . "&am=" . $formattedFee . "&cu=INR&tn=" . urlencode("PlatformFee");
 $dynamicQrCodeSrc = "https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=15&data=" . urlencode($upiPayUri);
 
 $error = '';
@@ -49,16 +49,25 @@ if (isset($_REQUEST['ajax_action'])) {
         }
 
         // Generate 6-digit OTP
-        $otp = (string)rand(100000, 999999);
+        $otp = (string)random_int(100000, 999999);
         $_SESSION['reg_otp'] = $otp;
         $_SESSION['reg_otp_mobile'] = $mobile;
         $_SESSION['reg_otp_time'] = time();
 
-        echo json_encode([
+        $smsRes = send_mobile_otp($mobile, $otp);
+        $delivered = !empty($smsRes['delivered']);
+
+        $response = [
             'success' => true,
-            'otp' => $otp,
-            'message' => "Verification OTP sent to +91 $mobile"
-        ]);
+            'delivered' => $delivered,
+            'message' => $delivered
+                ? "Verification OTP sent via SMS to +91 $mobile"
+                : "Verification OTP generated for +91 $mobile"
+        ];
+        if (!$delivered) {
+            $response['otp'] = $otp;
+        }
+        echo json_encode($response);
         exit;
     }
 
@@ -150,10 +159,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $passToHash = ($authProvider === 'google') ? bin2hex(random_bytes(10)) : $password;
                     $hash = password_hash($passToHash, PASSWORD_BCRYPT);
 
-                    // Account is inserted in 'processing' status pending admin approval of UTR
+                    $isFreeReg = ($platformFee <= 0);
+                    $initialStatus = $isFreeReg ? 'active' : 'processing';
+                    $feePaidFlag = $isFreeReg ? 1 : 0;
+                    $feeStatusVal = $isFreeReg ? 'verified' : 'pending';
+
+                    // Account is inserted in 'processing' status pending admin approval of UTR (or 'active' if free)
                     $insertStmt = $pdo->prepare("
                         INSERT INTO users (name, mobile, email, password, raw_password, role, status, auth_provider, platform_fee_paid, platform_fee_txn, platform_fee_status) 
-                        VALUES (?, ?, ?, ?, ?, 'user', 'processing', ?, 0, ?, 'pending')
+                        VALUES (?, ?, ?, ?, ?, 'user', ?, ?, ?, ?, ?)
                     ");
 
                     try {
@@ -163,14 +177,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $email, 
                             $hash, 
                             $passToHash,
+                            $initialStatus,
                             $authProvider, 
-                            $platformFeeTxn
+                            $feePaidFlag,
+                            $platformFeeTxn,
+                            $feeStatusVal
                         ]);
 
                         // Clear OTP verification session
                         unset($_SESSION['reg_mobile_verified']);
                         unset($_SESSION['reg_otp']);
                         unset($_SESSION['reg_otp_mobile']);
+
+                        if ($isFreeReg) {
+                            header("Location: login.php?registered=1");
+                            exit;
+                        }
 
                         $accountSubmittedProcessing = true;
                         $registeredApplicantName = $name;
@@ -179,7 +201,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $registeredFee = $platformFee;
 
                     } catch (PDOException $e) {
-                        if ($e->getCode() === '23000') {
+                        if (in_array((string)$e->getCode(), ['23000', '23505'], true)) {
                             if (strpos($e->getMessage(), 'mobile') !== false) {
                                 $error = "⚠️ An account with this mobile number (+91 {$mobile}) already exists. Please log in.";
                             } elseif (strpos($e->getMessage(), 'email') !== false) {
@@ -436,7 +458,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                         <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; justify-content: inherit;">
                                             <b>Portal UPI ID:</b> 
                                             <code style="background: #f1f5f9; padding: 3px 8px; border-radius: 6px; color: #0284c7; font-weight: 800; font-size: 13px; border: 1px solid #cbd5e1; word-break: break-all;"><?= htmlspecialchars($upiId) ?></code>
-                                            <button type="button" onclick="navigator.clipboard.writeText('<?= htmlspecialchars($upiId) ?>'); alert('UPI ID copied: <?= htmlspecialchars($upiId) ?>');" class="btn secondary sm" style="padding: 2px 8px; font-size: 11px; background: white;">
+                                            <button type="button" onclick="copyPortalUpi(this)" class="btn secondary sm" style="padding: 2px 8px; font-size: 11px; background: white;">
                                                 📋 Copy
                                             </button>
                                         </div>
@@ -526,7 +548,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         10-Digit Aadhaar-Linked Mobile Number *
                     </label>
                     <div class="mobile-verify-group">
-                        <input type="tel" id="g_mobile" name="mobile" maxlength="10" placeholder="e.g. 9876543210" pattern="[6-9][0-9]{9}" required style="flex: 1; border: 2px solid #3b82f6;">
+                        <input type="tel" id="g_mobile" name="mobile" maxlength="10" placeholder="e.g. 9876543210" pattern="[6-9][0-9]{9}" required style="flex: 1; border: 2px solid #3b82f6;" oninput="handleGoogleMobileInputChanged()">
                         <button type="button" id="g_btnSendOtp" onclick="sendGoogleMobileOtp()" class="btn primary sm" style="white-space: nowrap; font-weight: 700;">
                             📲 Verify
                         </button>
@@ -600,6 +622,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <?= portal_footer_html() ?>
 
 <script>
+const regUpiId = <?= json_encode($upiId) ?>;
+function copyPortalUpi(btn) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(regUpiId).then(() => {
+            const orig = btn.innerText;
+            btn.innerText = '✓ Copied';
+            setTimeout(() => { btn.innerText = orig; }, 1500);
+        }).catch(() => alert('UPI ID: ' + regUpiId));
+    } else {
+        alert('UPI ID: ' + regUpiId);
+    }
+}
+
 let verifiedMobileNumber = '';
 
 function handleMobileInputChanged() {
@@ -637,8 +672,13 @@ function sendMobileOtp() {
             const box = document.getElementById("otpVerificationBox");
             const banner = document.getElementById("otpSimulationBanner");
             box.style.display = 'block';
-            banner.innerHTML = `🔔 SMS Code Sent! Enter OTP: <b style="font-size: 15px; color: #38bdf8; background: #0b0f19; padding: 2px 6px; border-radius: 4px; border: 1px solid #334155;">${data.otp}</b>`;
-            document.getElementById("otpInput").value = data.otp; // Auto-fill for seamless user testing
+            if (data.otp) {
+                banner.innerHTML = `🔔 SMS Code Sent! Enter OTP: <b style="font-size: 15px; color: #38bdf8; background: #0b0f19; padding: 2px 6px; border-radius: 4px; border: 1px solid #334155;">${data.otp}</b>`;
+                document.getElementById("otpInput").value = data.otp;
+            } else {
+                banner.innerText = `🔔 ${data.message || 'Enter the 6-digit OTP sent to your mobile.'}`;
+                document.getElementById("otpInput").value = '';
+            }
             document.getElementById("otpInput").focus();
         } else {
             btn.innerText = '📲 Verify Number';
@@ -687,6 +727,16 @@ function verifyMobileOtp() {
 // Google modal OTP functions
 let g_verifiedMobile = '';
 
+function handleGoogleMobileInputChanged() {
+    const mobInput = document.getElementById("g_mobile");
+    if (g_verifiedMobile && mobInput.value !== g_verifiedMobile) {
+        g_verifiedMobile = '';
+        document.getElementById("g_otpVerified").style.display = 'none';
+        document.getElementById("g_btnSendOtp").innerText = '📲 Verify';
+        document.getElementById("g_btnSendOtp").disabled = false;
+    }
+}
+
 function sendGoogleMobileOtp() {
     const mob = document.getElementById("g_mobile").value.trim();
     if (!/^[6-9]\d{9}$/.test(mob)) {
@@ -695,6 +745,7 @@ function sendGoogleMobileOtp() {
     }
     const btn = document.getElementById("g_btnSendOtp");
     btn.innerText = 'Sending...';
+    btn.disabled = true;
 
     fetch('register.php', {
         method: 'POST',
@@ -703,20 +754,36 @@ function sendGoogleMobileOtp() {
     })
     .then(res => res.json())
     .then(data => {
-        btn.innerText = 'Resend';
+        btn.disabled = false;
         if (data.success) {
+            btn.innerText = 'Resend';
             document.getElementById("g_otpBox").style.display = 'block';
-            document.getElementById("g_otpBanner").innerHTML = `Code: <b>${data.otp}</b>`;
-            document.getElementById("g_otpInput").value = data.otp;
+            if (data.otp) {
+                document.getElementById("g_otpBanner").innerHTML = `Code: <b>${data.otp}</b>`;
+                document.getElementById("g_otpInput").value = data.otp;
+            } else {
+                document.getElementById("g_otpBanner").innerText = data.message || 'Enter OTP sent via SMS';
+                document.getElementById("g_otpInput").value = '';
+            }
         } else {
+            btn.innerText = '📲 Verify';
             alert(data.message);
         }
+    })
+    .catch(() => {
+        btn.disabled = false;
+        btn.innerText = '📲 Verify';
+        alert("Failed to send OTP. Please check your connection.");
     });
 }
 
 function verifyGoogleMobileOtp() {
     const mob = document.getElementById("g_mobile").value.trim();
     const otp = document.getElementById("g_otpInput").value.trim();
+    if (!otp) {
+        alert("Please enter the 6-digit OTP.");
+        return;
+    }
 
     fetch('register.php', {
         method: 'POST',
@@ -734,6 +801,9 @@ function verifyGoogleMobileOtp() {
         } else {
             alert(data.message);
         }
+    })
+    .catch(() => {
+        alert("Error verifying OTP. Please try again.");
     });
 }
 

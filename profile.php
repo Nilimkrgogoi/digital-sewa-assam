@@ -20,13 +20,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
     if (empty($name)) {
         $profileErr = "Full Name is required.";
+    } elseif (!empty($email) && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $profileErr = "Please enter a valid email address.";
     } else {
-        $stmt = $pdo->prepare("UPDATE users SET name = ?, email = ? WHERE id = ?");
-        $stmt->execute([$name, $email, $userId]);
-        $_SESSION['user_name'] = $name;
-        $user['name'] = $name;
-        $user['email'] = $email;
-        $profileMsg = "Profile information updated successfully!";
+        try {
+            $emailVal = !empty($email) ? $email : null;
+            if ($emailVal !== null) {
+                $dupEmail = $pdo->prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ? LIMIT 1");
+                $dupEmail->execute([$emailVal, $userId]);
+                if ($dupEmail->fetch()) {
+                    $profileErr = "This email address is already associated with another account.";
+                }
+            }
+            if (empty($profileErr)) {
+                $stmt = $pdo->prepare("UPDATE users SET name = ?, email = ? WHERE id = ?");
+                $stmt->execute([$name, $emailVal, $userId]);
+                $_SESSION['user_name'] = $name;
+                $_SESSION['user_email'] = $emailVal;
+                $user['name'] = $name;
+                $user['email'] = $emailVal;
+                $profileMsg = "Profile information updated successfully!";
+            }
+        } catch (PDOException $e) {
+            $profileErr = "Could not update profile: " . htmlspecialchars($e->getMessage());
+        }
     }
 }
 
@@ -309,7 +326,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     <div>
                         <span style="font-size: 11px; color: #64748b; text-transform: uppercase; font-weight: 700;">Support Email</span>
                         <div style="font-size: 14px; font-weight: 600; color: #0f172a;">
-                            <a href="mailto:digitalesewa.csc@gmail.com" style="color: #0284c7; text-decoration: none;">digitalesewa.csc@gmail.com</a>
+                            <a href="mailto:digitalsewa.csc@gmail.com" style="color: #0284c7; text-decoration: none;">digitalsewa.csc@gmail.com</a>
                         </div>
                     </div>
                 </div>
